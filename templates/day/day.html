@@ -228,15 +228,28 @@
 </section>
 
 <section class="section" id="payments" style="--sc:var(--c-accounts)"><header><h2><span class="n">6</span>Payments received from parties</h2><small>Received {{ t.payments_total|inr }}</small></header>
-<div class="body flush tablewrap"><table><thead><tr><th>Party</th><th>How</th><th>Receipt</th><th class="num">Amount</th><th></th></tr></thead><tbody>
-{% for r in t.party_rows if r.kind == 'payment' %}<tr class="{% if r.voided %}void{% endif %}"><td>{{ r.party_name }}{% if r.voided %} <small>cancelled: {{ r.void_reason }}</small>{% endif %}</td><td>{{ r.pay_mode }}</td><td>{{ r.receipt_no }}</td><td class="num">{{ r.credit|inr }}</td>
+{% set live_pay = t.party_rows|selectattr('kind','equalto','payment')|rejectattr('voided')|list %}{% set can_move = editable and can('payments') and live_pay|length > 1 %}
+<div class="body flush tablewrap"><table id="paytable"><thead><tr><th>No.</th><th>Party</th><th>How</th><th>Receipt</th><th class="num">Amount</th><th></th></tr></thead><tbody>
+{% set ns = namespace(n=0) %}
+{% for r in t.party_rows if r.kind == 'payment' %}{% if not r.voided %}{% set ns.n = ns.n + 1 %}{% endif %}<tr class="{% if r.voided %}void{% endif %}"{% if can_move and not r.voided %} draggable="true" data-pay="{{ r.id }}" data-pos="{{ ns.n }}" title="Drag onto another payment to swap places"{% endif %}>
+<td style="white-space:nowrap">{% if not r.voided %}{% if can_move %}<span aria-hidden="true" style="cursor:grab;color:var(--muted);margin-right:4px">⠿</span>
+<form method="post" action="{{ url_for('day.move_payment', d=d.isoformat()) }}" style="display:inline">{{ hidden() }}<input type="hidden" name="tid" value="{{ r.id }}">
+<select name="pos" aria-label="Move to number" onchange="this.form.submit()" style="width:auto;min-height:30px;padding:2px 6px">{% for k in range(1, live_pay|length + 1) %}<option value="{{ k }}" {{ 'selected' if k == ns.n }}>{{ k }}</option>{% endfor %}</select></form>{% else %}<b>{{ ns.n }}</b>{% endif %}{% endif %}</td>
+<td>{{ r.party_name }}{% if r.voided %} <small>cancelled: {{ r.void_reason }}</small>{% endif %}</td><td>{{ r.pay_mode }}</td><td>{{ r.receipt_no }}</td><td class="num">{{ r.credit|inr }}</td>
 <td class="actions keep">{% if not r.voided %}<a class="btn small secondary" href="{{ url_for('parties.receipt', tid=r.id) }}">Receipt</a>{% endif %}
 {% if editable and can('cancel_entries') and not r.voided %}<details class="inline-edit" style="display:inline-block"><summary class="btn small secondary">Change party</summary>
 <form method="post" action="{{ url_for('parties.change_party', tid=r.id) }}" style="display:flex;gap:6px;align-items:center;margin-top:6px">{{ hidden(here ~ '#payments') }}
 <select name="party" required style="width:auto;min-height:34px">{% for p in parties %}<option value="{{ p.id }}" {{ 'selected' if p.id == r.party_id }}>{{ p.name }}</option>{% endfor %}</select>
 <button class="btn small">Save</button></form></details>
 {{ void(url_for('parties.void_txn', tid=r.id), back=here ~ '#payments') }}{% endif %}</td></tr>
-{% else %}<tr><td colspan="5" class="empty">No payments received on this day.</td></tr>{% endfor %}</tbody></table></div>
+{% else %}<tr><td colspan="6" class="empty">No payments received on this day.</td></tr>{% endfor %}</tbody></table></div>
+{% if can_move %}<p class="hint" style="padding:6px 16px 0">To change the order, pick a number in the No. box, or drag a payment onto another one. The two swap places, and nothing else changes.</p>
+<script>(function(){var tb=document.getElementById("paytable");if(!tb)return;var src=null;
+tb.addEventListener("dragstart",function(e){var tr=e.target.closest("tr[data-pay]");if(!tr)return;src=tr;tr.style.opacity=".5";e.dataTransfer.effectAllowed="move";try{e.dataTransfer.setData("text/plain",tr.dataset.pay)}catch(_){}});
+tb.addEventListener("dragend",function(){if(src)src.style.opacity="";tb.querySelectorAll("tr[data-pay]").forEach(function(r){r.style.outline=""})});
+tb.addEventListener("dragover",function(e){var tr=e.target.closest("tr[data-pay]");if(tr&&src&&tr!==src){e.preventDefault();tr.style.outline="2px dashed var(--info)"}});
+tb.addEventListener("dragleave",function(e){var tr=e.target.closest("tr[data-pay]");if(tr)tr.style.outline=""});
+tb.addEventListener("drop",function(e){var tr=e.target.closest("tr[data-pay]");if(!tr||!src||tr===src)return;e.preventDefault();var sel=src.querySelector("select[name=pos]");sel.value=tr.dataset.pos;sel.form.submit()});})();</script>{% endif %}
 {% if editable and can('payments') %}<details class="add"><summary>Payment received from a party</summary><div class="body">
 <form method="post" action="{{ url_for('parties.add_txn_any') }}">{{ hidden(here ~ '#payments') }}
 <input type="hidden" name="business_date" value="{{ d.isoformat() }}"><input type="hidden" name="kind" value="payment">

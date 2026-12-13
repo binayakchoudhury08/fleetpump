@@ -108,7 +108,7 @@ def day_rows(cur, d, adder):
         rows.append((PAYMENT, "Cash", t or key, Decimal(r["amount"])))
     # payments received → RECEIPT (mode ledger ← party ledger)
     cur.execute("""SELECT p.name, t.credit, t.pay_mode FROM party_txns t JOIN parties p ON p.id=t.party_id
-                   WHERE t.business_date=%s AND t.kind='payment' AND NOT t.voided ORDER BY t.id""", (d,))
+                   WHERE t.business_date=%s AND t.kind='payment' AND NOT t.voided ORDER BY t.day_order NULLS LAST, t.id""", (d,))
     for r in cur.fetchall():
         rows.append((RECEIPT, tn("mode", r["pay_mode"]), tn("party", r["name"]), Decimal(r["credit"])))
     cur.execute("""SELECT m.name FROM day_collections c JOIN collection_modes m ON m.id=c.mode_id

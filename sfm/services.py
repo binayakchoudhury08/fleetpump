@@ -150,7 +150,7 @@ def compute_day(cur, d):
         SELECT t.*, p.name AS party_name
         FROM party_txns t JOIN parties p ON p.id = t.party_id
         WHERE t.business_date=%s AND t.kind <> 'opening'
-        ORDER BY t.sl_no NULLS LAST, t.id
+        ORDER BY t.sl_no NULLS LAST, t.day_order NULLS LAST, t.id
     """, (d,))
     party_rows = cur.fetchall()
     live = [t for t in party_rows if not t["voided"]]

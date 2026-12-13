@@ -718,3 +718,6 @@ LEFT JOIN LATERAL (SELECT rate FROM pump.fuel_rates fr WHERE fr.fuel_code = 'HSD
                             CASE WHEN fr.effective_from <= dc.business_date THEN fr.effective_from END DESC,
                             fr.effective_from ASC LIMIT 1) r ON TRUE
 WHERE dc.amount <> COALESCE(sl.amt, 0);
+
+-- order of party payments inside one day (Daily Closing → Payments received; drag / swap)
+ALTER TABLE pump.party_txns ADD COLUMN IF NOT EXISTS day_order INTEGER;

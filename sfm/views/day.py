@@ -232,6 +232,37 @@ def save_cash(d):
 
 
 # ------------------------------------------------------------------ credit totals per transporter (reconciled)
+@bp.route("/day/<d>/payments/move", methods=["POST"])
+@login_required("payments")
+def move_payment(d):
+    """Swap a payment's place with the payment at the chosen number (1 = first). Nothing else changes."""
+    d = parse_date(d)
+    try:
+        tid, pos = int(request.form.get("tid") or 0), int(request.form.get("pos") or 0)
+    except ValueError:
+        raise UserError("Choose the number to move this payment to.")
+    with db.tx() as cur:
+        claim_form_token(cur)
+        assert_writable(cur, d)
+        cur.execute("""SELECT t.id, t.day_order, p.name FROM party_txns t JOIN parties p ON p.id=t.party_id
+                       WHERE t.business_date=%s AND t.kind='payment' AND NOT t.voided
+                       ORDER BY t.day_order NULLS LAST, t.id FOR UPDATE OF t""", (d,))
+        rows = cur.fetchall()
+        ids = [r["id"] for r in rows]
+        if tid not in ids or not 1 <= pos <= len(ids):
+            raise UserError("That payment is not on this day.")
+        i, j = ids.index(tid), pos - 1
+        if i != j:
+            ids[i], ids[j] = ids[j], ids[i]
+            for n, x in enumerate(ids, 1):
+                cur.execute("UPDATE party_txns SET day_order=%s WHERE id=%s", (n, x))
+            names = {r["id"]: r["name"] for r in rows}
+            audit(cur, "update", "party_txn", tid,
+                  f"Payment order: {names[tid]} ↔ {names[ids[i]]} (now no. {pos} and no. {i + 1})", business_date=d)
+            flash(f"{names[tid]} is now no. {pos}; {names[ids[i]]} moved to no. {i + 1}.", "success")
+    return redirect(url_for("day.day_view", d=d.isoformat()) + "#payments")
+
+
 @bp.route("/day/<d>/credit", methods=["POST"])
 @login_required("closing_enter")
 def save_credit(d):
