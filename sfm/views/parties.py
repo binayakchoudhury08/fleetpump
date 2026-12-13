@@ -409,6 +409,45 @@ def void_txn(tid):
     return redirect(url_for("parties.detail", pid=t["party_id"]))
 
 
+@bp.route("/party-txn/<int:tid>/party", methods=["POST"])
+@login_required("cancel_entries")
+def change_party(tid):
+    """Wrong party picked: move the entry to the right party. Amount, mode, UTR, receipt no. and date stay."""
+    try:
+        new_pid = int(request.form.get("party") or 0)
+    except ValueError:
+        new_pid = 0
+    with db.tx() as cur:
+        cur.execute("SELECT t.*, p.name AS party_name FROM party_txns t JOIN parties p ON p.id=t.party_id "
+                    "WHERE t.id=%s FOR UPDATE OF t", (tid,))
+        t = cur.fetchone()
+        if not t or t["voided"]:
+            raise UserError("Entry not found or cancelled.")
+        if t["kind"] == "opening":
+            raise UserError("An opening balance can't be moved to another party.")
+        cur.execute("SELECT id, name FROM parties WHERE id=%s", (new_pid,))
+        np = cur.fetchone()
+        if not np:
+            raise UserError("Choose the correct party.")
+        if t["kind"] in ("fuel", "cash_advance"):
+            assert_transport_writable(cur, t["business_date"])
+        else:
+            assert_writable(cur, t["business_date"])
+        if np["id"] != t["party_id"]:
+            cur.execute("""UPDATE party_txns SET party_id=%s, edited_by=%s, edited_at=NOW()
+                           WHERE id=%s RETURNING *""", (np["id"], current_user()["username"], tid))
+            after = cur.fetchone()
+            audit(cur, "update", "party_txn", tid,
+                  f"Party changed {t['party_name']} → {np['name']} ({PARTY_KIND_LABEL[t['kind']]} "
+                  f"₹{t['debit'] or t['credit']}, amount unchanged)",
+                  before=t, after=after, business_date=t["business_date"])
+            flash(f"Party changed from {t['party_name']} to {np['name']}. Amount and receipt unchanged.", "success")
+    back = request.form.get("_back")
+    if back and back.startswith("/") and not back.startswith("//"):
+        return redirect(back)
+    return redirect(url_for("parties.detail", pid=new_pid or t["party_id"]))
+
+
 @bp.route("/party-txn/<int:tid>/details", methods=["POST"])
 @login_required("cancel_entries")
 def edit_txn_details(tid):

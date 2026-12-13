@@ -231,7 +231,11 @@
 <div class="body flush tablewrap"><table><thead><tr><th>Party</th><th>How</th><th>Receipt</th><th class="num">Amount</th><th></th></tr></thead><tbody>
 {% for r in t.party_rows if r.kind == 'payment' %}<tr class="{% if r.voided %}void{% endif %}"><td>{{ r.party_name }}{% if r.voided %} <small>cancelled: {{ r.void_reason }}</small>{% endif %}</td><td>{{ r.pay_mode }}</td><td>{{ r.receipt_no }}</td><td class="num">{{ r.credit|inr }}</td>
 <td class="actions keep">{% if not r.voided %}<a class="btn small secondary" href="{{ url_for('parties.receipt', tid=r.id) }}">Receipt</a>{% endif %}
-{% if editable and can('cancel_entries') and not r.voided %}{{ void(url_for('parties.void_txn', tid=r.id), back=here ~ '#payments') }}{% endif %}</td></tr>
+{% if editable and can('cancel_entries') and not r.voided %}<details class="inline-edit" style="display:inline-block"><summary class="btn small secondary">Change party</summary>
+<form method="post" action="{{ url_for('parties.change_party', tid=r.id) }}" style="display:flex;gap:6px;align-items:center;margin-top:6px">{{ hidden(here ~ '#payments') }}
+<select name="party" required style="width:auto;min-height:34px">{% for p in parties %}<option value="{{ p.id }}" {{ 'selected' if p.id == r.party_id }}>{{ p.name }}</option>{% endfor %}</select>
+<button class="btn small">Save</button></form></details>
+{{ void(url_for('parties.void_txn', tid=r.id), back=here ~ '#payments') }}{% endif %}</td></tr>
 {% else %}<tr><td colspan="5" class="empty">No payments received on this day.</td></tr>{% endfor %}</tbody></table></div>
 {% if editable and can('payments') %}<details class="add"><summary>Payment received from a party</summary><div class="body">
 <form method="post" action="{{ url_for('parties.add_txn_any') }}">{{ hidden(here ~ '#payments') }}
