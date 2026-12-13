@@ -278,14 +278,19 @@ def _claude_ask(parts, job, schema, deadline):
     return None
 
 
-def _ask(parts, job="scan", started=None, schema=True, level=None, budget=None):
+def _ask(parts, job="scan", started=None, schema=True, level=None, budget=None, only=None):
     """Try each free model this key has; a busy / limited / retired model falls through to the next one.
     Stops in time (BUDGET) so the request always gets a proper answer before Vercel's 60 s limit."""
     import time
     if not reader_ready(job):
         raise UserError("Page scanning is not set up yet. The owner must add ANTHROPIC_API_KEY (or GEMINI_API_KEY) in Vercel.")
     started = started or time.time()
-    if claude_ready():                                  # Claude first; Gemini (if set) gets what time is left
+    if only == "claude":
+        out = _claude_ask(parts, job, schema, started + (budget or BUDGET))
+        if out is None:
+            raise UserError("The reader (Claude) is not answering right now. Press Retry in a minute.")
+        return out
+    if claude_ready() and only != "gemini":             # Claude first; Gemini (if set) gets what time is left
         limit_ = budget or BUDGET
         share = 0.62 if gemini_ready(job) else 1.0
         out = _claude_ask(parts, job, schema, started + max(12, limit_ * share))
@@ -317,29 +322,78 @@ def _ask(parts, job="scan", started=None, schema=True, level=None, budget=None):
     raise UserError("The reader is not answering right now. Press Retry in a minute.")
 
 
+def _page_score(raw):
+    """How trustworthy a reading is: page totals that add up count most, then rows where qty × rate = amount."""
+    _, c, _ = build_entries(raw)
+    rows = raw.get("rows") or []
+    bad = sum(1 for r in rows if _row_mismatch(r, raw))
+    return (c["qty_ok"] + c["amount_ok"]) * 10 - bad + (1 if rows else -50), c["qty_ok"] and c["amount_ok"] and not bad
+
+
+def _race(parts, job, started):
+    """Claude and Gemini read the same page AT THE SAME TIME. The first reading whose totals add up is used at
+    once; otherwise the better of the two. One slow or failing reader never holds the page up."""
+    import concurrent.futures as cf
+    import time
+    pool = cf.ThreadPoolExecutor(max_workers=2)
+    futs = {pool.submit(_ask, parts, job, started, True, None, BUDGET, who): who for who in ("claude", "gemini")}
+    best, errors = None, []
+    try:
+        for f in cf.as_completed(futs, timeout=max(5, BUDGET - (time.time() - started))):
+            try:
+                raw = f.result()
+            except Exception as e:                       # this reader failed — the other one may still answer
+                errors.append(e)
+                continue
+            raw["_reader"] = futs[f]
+            score, good = _page_score(raw)
+            if good:
+                return raw, True
+            if best is None or score > best[0]:
+                best = (score, raw)
+    except cf.TimeoutError:
+        pass
+    finally:
+        pool.shutdown(wait=False, cancel_futures=True)
+    if best:
+        return best[1], False
+    for e in errors:
+        if isinstance(e, UserError):
+            raise e
+    raise UserError("The readers are not answering right now. Press Retry in a minute.")
+
+
 def read_page(image_bytes, mime="image/jpeg", job="scan"):
-    """Photo → transcription. If the page's own totals do not add up, a second, focused look is taken
-    at the doubtful lines, and the reading whose totals match is kept."""
+    """Photo → transcription. With both keys set, Claude and Gemini read the page side by side and the reading
+    whose totals add up wins. If neither adds up and time allows, one focused second look is taken."""
+    import time
+    started = time.time()
     img = {"inline_data": {"mime_type": mime, "data": base64.b64encode(image_bytes).decode()}}
-    first = _ask([img, {"text": PROMPT}], job)
-    entries, checks, notes = build_entries(first)
-    bad_rows = [i + 1 for i, r in enumerate(first.get("rows") or []) if _row_mismatch(r, first)]
-    if (checks["qty_ok"] and checks["amount_ok"]) and not bad_rows:
+    if claude_ready() and gemini_ready(job):
+        first, good = _race([img, {"text": PROMPT}], job, started)
+    else:
+        first = _ask([img, {"text": PROMPT}], job, started)
+        good = _page_score(first)[1]
+    if good:
         first["_pass"] = 1
         return first
+    if BUDGET - (time.time() - started) < 20:            # no time for a second look — show it for checking
+        first["_pass"] = 1
+        return first
+    entries, checks, notes = build_entries(first)
+    bad_rows = [i + 1 for i, r in enumerate(first.get("rows") or []) if _row_mismatch(r, first)]
     hint = (f"Your first reading was: {json.dumps({k: v for k, v in first.items() if not k.startswith('_')})}\n"
             f"Problems: {'; '.join(notes) or 'none on totals'}"
             f"{'; rows ' + ', '.join(map(str, bad_rows)) + ' have Quantity × Rate not equal to Amount' if bad_rows else ''}.\n"
             "Look at the photo again very carefully, digit by digit, especially those rows and the TOTAL line, "
             "and return the corrected full transcription in the same format. Still copy exactly what is written.")
     try:
-        second = _ask([img, {"text": PROMPT + "\n" + hint}], job)
+        second = _ask([img, {"text": PROMPT + "\n" + hint}], job, time.time(),
+                      budget=max(12, BUDGET - (time.time() - started) - 2))
     except UserError:
         first["_pass"] = 1
         return first
-    e2, c2, n2 = build_entries(second)
-    score = lambda c, rows, raw: (c["qty_ok"] + c["amount_ok"]) * 10 - sum(1 for r in rows if _row_mismatch(r, raw))
-    if score(c2, second.get("rows") or [], second) > score(checks, first.get("rows") or [], first):
+    if _page_score(second)[0] > _page_score(first)[0]:
         second["_pass"] = 2
         return second
     first["_pass"] = 2
@@ -467,11 +521,16 @@ def build_entries(raw, page_date=None):
     plus page checks. Pure function (no database) so it can be tested exactly."""
     rows = raw.get("rows") or []
     last_date, last_rate = parse_date(raw.get("bill_date")), None
+    if page_date:                 # the date chosen on Credit Transport wins: dates written on the page are ignored
+        last_date = page_date
     entries, notes_page = [], []
     sum_qty, sum_amt = Decimal(0), Decimal(0)
     for i, r in enumerate(rows, 1):
-        d = last_date if is_ditto(r.get("date")) or not r.get("date") else parse_date(r.get("date"), last_date)
-        last_date = d
+        if page_date:
+            d = page_date
+        else:
+            d = last_date if is_ditto(r.get("date")) or not r.get("date") else parse_date(r.get("date"), last_date)
+            last_date = d
         rate = last_rate if is_ditto(r.get("rate")) else (num(r.get("rate")) or last_rate)
         if not is_ditto(r.get("rate")) and num(r.get("rate")):
             last_rate = rate

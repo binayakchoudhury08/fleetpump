@@ -11,8 +11,11 @@
 {% else %}
 <section class="section"><header><h2>Scan pages of one transporter</h2></header><div class="body stack" id="scanner"
   data-new="{{ url_for('transport.scan_batch_new') }}" data-page="/transport/scan/batch/__ID__/page">
-  <input type="hidden" id="csrf" value="{{ csrf_token() }}"><input type="hidden" id="scan_d" value="{{ d.isoformat() }}">
-  <div class="flash info" style="margin:0">All entries from these pages are saved on <b>{{ d.strftime('%d %b %Y') }}</b> — the date selected on Credit Transport (dates on the slips are not used).</div>
+  <input type="hidden" id="csrf" value="{{ csrf_token() }}">
+  <div class="flash info" style="margin:0;display:flex;gap:10px;align-items:center;flex-wrap:wrap">
+    <span>All entries from these pages are saved on</span>
+    <input type="date" id="scan_d" value="{{ d.isoformat() }}" style="width:auto;min-height:34px;padding:4px 8px" onchange="location.search='?d='+this.value">
+    <span>— dates written on the slips are not used.</span></div>
   <div class="fields"><div><label>Transporter</label><select id="party"><option value="">Read from the page</option>
     {% for p in parties %}<option value="{{ p.id }}">{{ p.name }}</option>{% endfor %}</select></div></div>
   <div class="btnrow">

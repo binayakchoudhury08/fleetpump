@@ -330,9 +330,9 @@ def register_file(fmt):
 
 
 # ------------------------------------------------------------------ scan handwritten bill pages (many pages, one transporter)
-def _scan_rows(cur, raw, party_id, challan):
+def _scan_rows(cur, raw, party_id, challan, page_date=None):
     from ..scan import build_entries, check_against_books
-    entries, checks, page_notes = build_entries(raw)
+    entries, checks, page_notes = build_entries(raw, page_date)
     already = check_against_books(cur, entries, party_id, challan)
     if already:
         page_notes.append(f"Challan {challan} already has {already} entr{'y' if already == 1 else 'ies'} for this transporter")
@@ -432,7 +432,7 @@ def scan_batch(bid):
         pages, seen, grand = [], {}, {"entries": 0, "qty": Decimal(0), "total": Decimal(0)}
         for s in scans:
             raw = s["raw"] or {}
-            entries, checks, notes = _scan_rows(cur, raw, party_id, s["bill_no"])
+            entries, checks, notes = _scan_rows(cur, raw, party_id, s["bill_no"], b["business_date"])
             if s["bill_no"] and s["bill_no"] in seen:
                 notes.insert(0, f"Same challan {s['bill_no']} as page {seen[s['bill_no']]} — was this page photographed twice?")
             seen.setdefault(s["bill_no"], len(pages) + 1)
@@ -443,8 +443,8 @@ def scan_batch(bid):
                           "flags": sum(1 for e in entries if e["notes"]),
                           "ok": checks["qty_ok"] and checks["amount_ok"] and not notes})
         _, parties = match_party(cur, (scans[0]["raw"] or {}).get("party") if scans else "")
-        rate_hsd = None
-        for pg in pages:
+        rate_hsd = rates_for(cur, b["business_date"]).get("HSD") if b["business_date"] else None
+        for pg in ([] if rate_hsd else pages):
             if pg["entries"] and pg["entries"][0]["date"]:
                 rate_hsd = rates_for(cur, pg["entries"][0]["date"]).get("HSD")
                 break
