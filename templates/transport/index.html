@@ -67,6 +67,20 @@
 {% else %}<tr><td colspan="11" class="empty">No entries on this day.</td></tr>{% endfor %}</tbody>
 {% if rows %}<tfoot><tr><td colspan="5">Total · {{ tot.count }} entries</td><td class="num">{{ tot.qty|qty }}</td><td></td><td class="num">{{ tot.fuel_amount|rs }}</td><td class="num">{{ tot.cash|rs }}</td><td class="num">{{ tot.total|rs }}</td><td></td></tr></tfoot>{% endif %}</table></div></section>
 
+{% if can('cancel_entries') and move_parties %}
+<section class="section" id="move"><details class="add" style="border-top:0"><summary>📅 Move entries of {{ d.strftime('%d %b') }} to another date</summary><div class="body">
+<form method="post" action="{{ url_for('transport.move_entries') }}">{{ hidden() }}<input type="hidden" name="from" value="{{ d.isoformat() }}">
+<div class="fields">
+  <div><label>Which entries</label><select name="party">
+    <option value="">All transporters ({{ move_parties|sum(attribute='n') }} entries, {{ move_parties|sum(attribute='total')|inr }})</option>
+    {% for p in move_parties %}<option value="{{ p.id }}">Only {{ p.name }} ({{ p.n }} entr{{ 'y' if p.n == 1 else 'ies' }}, {{ p.total|inr }})</option>{% endfor %}</select></div>
+  <div><label>Move to date</label><input type="date" name="to" required max="{{ today.isoformat() }}" value="{{ prev_day.isoformat() }}"></div>
+</div>
+<p class="hint">The entries leave {{ d.strftime('%d %b') }} and go to the date you choose, with the same amounts, rates, vehicles and challans. SL numbers continue after that date's own entries.</p>
+<p style="margin-top:10px"><label style="display:inline-flex;gap:6px;align-items:center"><input type="checkbox" required> Yes, move them</label>
+<button class="btn" style="margin-left:10px">Move entries</button></p></form></div></details></section>
+{% endif %}
+
 {# ---------- 3. downloads ---------- #}
 <section class="section" id="download"><header><h2>Download bills</h2></header><div class="body">
 {% set first_pid = pid or (parties[0].id if parties else '') %}

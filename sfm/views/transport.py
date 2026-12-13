@@ -72,6 +72,11 @@ def index():
                        GROUP BY p.id, p.name ORDER BY p.name""", (m1, m2))
         month = cur.fetchall()
         rate = rates_for(cur, d).get("HSD")
+        cur.execute("""SELECT p.id, p.name, COUNT(*) AS n, COALESCE(SUM(t.debit),0) AS total
+                       FROM party_txns t JOIN parties p ON p.id=t.party_id
+                       WHERE t.business_date=%s AND t.kind IN ('fuel','cash_advance') AND NOT t.voided
+                       GROUP BY p.id, p.name ORDER BY p.name""", (d,))
+        move_parties = cur.fetchall()
     tot = register_totals(rows)
     mtot = {k: sum((Decimal(r[k]) for r in month), ZERO) for k in ("qty", "fuel_amount", "cash", "total")}
     from ..security import TRANSPORT_DAYS
@@ -80,8 +85,54 @@ def index():
     return render_template("transport/index.html", parties=parties, rows=rows, tot=tot, d=d, ym=m1.strftime("%Y-%m"),
                            show_deleted=show_deleted, deleted_count=deleted_count,
                            min_date=today() - timedelta(days=3650),
-                           month=month, mtot=mtot, m1=m1, pid=pid, q=q, rate=rate, PAY_MODES=PAY_MODES,
+                           month=month, mtot=mtot, m1=m1, pid=pid, q=q, rate=rate, PAY_MODES=PAY_MODES, move_parties=move_parties,
                            prev_day=d - timedelta(days=1), next_day=d + timedelta(days=1) if d < today() else None)
+
+
+@bp.route("/transport/move", methods=["POST"])
+@login_required("cancel_entries")
+def move_entries():
+    """Move Credit Transport entries of one date to another date — all transporters or one. Amounts, rates,
+    vehicles and challans stay exactly as they are; SL numbers continue after the target date's own."""
+    src = parse_date(request.form.get("from"), "From date")
+    dst = parse_date(request.form.get("to"), "To date")
+    pid = int(request.form.get("party") or 0) or None
+    if src == dst:
+        raise UserError("Choose a different date to move to.")
+    with db.tx() as cur:
+        claim_form_token(cur)
+        assert_transport_writable(cur, src)
+        assert_transport_writable(cur, dst)
+        cur.execute(f"""SELECT t.id, t.sl_no, t.voided, t.debit, t.party_id, t.scan_id, t.rate, p.name
+                        FROM party_txns t JOIN parties p ON p.id=t.party_id
+                        WHERE t.business_date=%s AND t.kind IN ('fuel','cash_advance') {'AND t.party_id=%s' if pid else ''}
+                        ORDER BY t.sl_no NULLS LAST, t.id FOR UPDATE OF t""", (src, pid) if pid else (src,))
+        rows = cur.fetchall()
+        live = [r for r in rows if not r["voided"]]
+        if not live:
+            raise UserError(f"No entries to move on {src:%d %b %Y}.")
+        cur.execute("INSERT INTO days (business_date) VALUES (%s) ON CONFLICT DO NOTHING", (dst,))
+        n = next_sl_no(cur, dst) - 1
+        for r in rows:                         # cancelled ones go along too, so the history stays together
+            if r["sl_no"] is not None:
+                n += 1
+            cur.execute("UPDATE party_txns SET business_date=%s, sl_no=%s, edited_by=%s, edited_at=NOW() WHERE id=%s",
+                        (dst, n if r["sl_no"] is not None else None, current_user()["username"], r["id"]))
+        scans = {r["scan_id"] for r in rows if r["scan_id"]}
+        if scans:
+            cur.execute("""UPDATE scan_batches SET business_date=%s WHERE id IN (SELECT batch_id FROM scans WHERE id = ANY(%s))
+                           AND business_date=%s""", (dst, list(scans), src))
+        total = sum((Decimal(r["debit"]) for r in live), Decimal(0))
+        who = live[0]["name"] if pid else f"{len({r['party_id'] for r in live})} transporter(s)"
+        old_rate, new_rate = rates_for(cur, src).get("HSD"), rates_for(cur, dst).get("HSD")
+        audit(cur, "update", "transport_entry", f"move:{src}:{dst}:{pid or 'all'}",
+              f"Moved {len(live)} Credit Transport entries ({who}, ₹{total}) from {src:%d %b %Y} to {dst:%d %b %Y}",
+              business_date=dst)
+    msg = f"Moved {len(live)} entr{'y' if len(live) == 1 else 'ies'} of {who} ({inr(total, decimals=0)}) from {src:%d %b} to {dst:%d %b}. Amounts unchanged."
+    if old_rate and new_rate and Decimal(old_rate) != Decimal(new_rate):
+        msg += f" Note: HSD rate on {dst:%d %b} is ₹{new_rate}, on {src:%d %b} it was ₹{old_rate} — the entries keep their own rate."
+    flash(msg, "success")
+    return redirect(url_for("transport.index", d=dst.isoformat()) + "#register")
 
 
 @bp.route("/transport/download")
