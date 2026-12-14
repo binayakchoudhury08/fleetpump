@@ -17,6 +17,7 @@ from datetime import datetime, timedelta
 from decimal import Decimal
 
 import requests
+from flask import g, has_request_context
 
 from . import db
 from .util import IST, UserError, now_ist, today
@@ -884,19 +885,33 @@ def handle(cur, phone, user, msg):
             "Use *tally check 2/11/2026*, *tally ledger svt nov 2026 pdf*, "
             "*tally import 2/11/2026*, or *tally status*.")
 
-    # ---- photos for a bill message: each photo is read right away, inside its own message
+    # ---- photos for a bill message: saved at once (own transaction), read now if there is time, else at *done*
     if mtype in ("image", "document"):
         media = msg.get("image") or msg.get("document") or {}
-        if state.get("mode") != "bill":
+        pending_q = state.get("mode") == "billq" and state.get("step") in ("serial", "dates", "start")
+        if state.get("mode") != "bill" and not pending_q:
             state = {"mode": "bill", "party": None}
             save_state(cur, phone, state, touch=True)
-        cur.execute("INSERT INTO wa_bill_photos (phone, media_id) VALUES (%s,%s) RETURNING id", (phone, media.get("id")))
-        pid = cur.fetchone()["id"]
-        read_bill_photo(cur, pid)
-        cur.execute("SELECT COUNT(*) AS n, COUNT(*) FILTER (WHERE raw IS NOT NULL) AS ok FROM wa_bill_photos WHERE phone=%s AND NOT used", (phone,))
-        c_ = cur.fetchone()
-        n = c_["n"]
-        return (f"📷 {n} bill{'s' if n > 1 else ''} received ({c_['ok']} read). Send more, or *done* to make the message."
+        from . import db as _db
+        with _db.tx() as c2:                       # committed right away: never lost if this request runs out of time
+            c2.execute("""INSERT INTO wa_bill_photos (phone, media_id, msg_id) VALUES (%s,%s,%s)
+                          ON CONFLICT (msg_id) WHERE msg_id IS NOT NULL DO NOTHING RETURNING id""",
+                       (phone, media.get("id"), msg.get("id")))
+            row = c2.fetchone()
+            if not row:
+                c2.execute("SELECT id FROM wa_bill_photos WHERE msg_id=%s", (msg.get("id"),))
+                row = c2.fetchone()
+        pid = row["id"]
+        import time as _time
+        t0 = getattr(g, "wa_t0", None) if has_request_context() else None
+        if t0 is None or _time.time() - t0 < 6:      # the first photo of this request: read it now
+            read_bill_photo(cur, pid)
+        if pending_q:                                # a photo that came late: it joins the bills being asked about
+            from . import bill_flow
+            return bill_flow.add_late(cur, phone, state, pid)
+        cur.execute("SELECT COUNT(*) AS n FROM wa_bill_photos WHERE phone=%s AND NOT used", (phone,))
+        n = cur.fetchone()["n"]
+        return (f"📷 {n} bill photo{'s' if n > 1 else ''} received. Send more, or *done* when all are sent."
                 if n == 1 or n % 3 == 0 else None)
 
     # ---- bill message questions (serial? dates?) and corrections after the message
@@ -924,9 +939,7 @@ def handle(cur, phone, user, msg):
 
     # ---- bill flow: totals are already read — the message comes back at once
     if state.get("mode") == "bill" and low in ("done", "ok", "make", "finish", "bas"):
-        cur.execute("SELECT id FROM wa_bill_photos WHERE phone=%s AND NOT used AND raw IS NULL ORDER BY id LIMIT 3", (phone,))
-        for r in cur.fetchall():                    # a photo that failed earlier gets one more try now
-            read_bill_photo(cur, r["id"])
+        read_pending(cur, phone)                    # every photo not read yet is read now, all at the same time
         from . import bill_flow
         new_state, reply = bill_flow.start(cur, phone, state.get("party"), (user.get("username") or "owner"))
         save_state(cur, phone, new_state or {}, touch=True)
@@ -1158,24 +1171,47 @@ def _run_confirmed(cur, st):
 
 # ------------------------------------------------------------------ bill message from photos (read on arrival)
 def read_bill_photo(cur, pid):
-    from .scan import read_bill_total
     cur.execute("SELECT media_id FROM wa_bill_photos WHERE id=%s", (pid,))
     r = cur.fetchone()
     try:
-        data, mime = download_media(r["media_id"])
-        path = ""
-        try:                                        # keep the photo for the Bill Messages history
-            from . import storage
-            if storage.ready():
-                import uuid as _u
-                path = f"bill-messages/{today():%Y-%m}/wa-{_u.uuid4().hex}.{'png' if mime == 'image/png' else 'jpg'}"
-                storage.put(path, data, mime)
-        except Exception:
-            path = ""
-        raw = read_bill_total(data, mime)
+        raw, path = _read_media(r["media_id"])
         cur.execute("UPDATE wa_bill_photos SET raw=%s, error=NULL, photo_path=%s WHERE id=%s", (json.dumps(raw), path, pid))
     except Exception as e:
         cur.execute("UPDATE wa_bill_photos SET error=%s WHERE id=%s", (str(e)[:200], pid))
+
+
+def _read_media(media_id):
+    """Download one WhatsApp photo, keep a copy for the history, read its TOTAL → (raw, photo_path)."""
+    from .scan import read_bill_total
+    data, mime = download_media(media_id)
+    path = ""
+    try:
+        from . import storage
+        if storage.ready():
+            import uuid as _u
+            path = f"bill-messages/{today():%Y-%m}/wa-{_u.uuid4().hex}.{'png' if mime == 'image/png' else 'jpg'}"
+            storage.put(path, data, mime)
+    except Exception:
+        path = ""
+    return read_bill_total(data, mime), path
+
+
+def read_pending(cur, phone):
+    """All of this phone's unread bill photos, read in parallel (each reader works on its own photo)."""
+    import concurrent.futures as cf
+    cur.execute("SELECT id, media_id FROM wa_bill_photos WHERE phone=%s AND NOT used AND raw IS NULL ORDER BY id", (phone,))
+    rows = cur.fetchall()
+    if not rows:
+        return
+    with cf.ThreadPoolExecutor(max_workers=min(8, len(rows))) as pool:
+        futs = {pool.submit(_read_media, r["media_id"]): r["id"] for r in rows}
+        for f in cf.as_completed(futs):
+            try:
+                raw, path = f.result()
+                cur.execute("UPDATE wa_bill_photos SET raw=%s, error=NULL, photo_path=%s WHERE id=%s",
+                            (json.dumps(raw), path, futs[f]))
+            except Exception as e:
+                cur.execute("UPDATE wa_bill_photos SET error=%s WHERE id=%s", (str(e)[:200], futs[f]))
 
 
 def bill_message_from_photos(cur, phone, want=None):

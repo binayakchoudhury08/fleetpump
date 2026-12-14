@@ -109,11 +109,13 @@ def start(cur, phone, want=None, user="owner"):
     cur.execute("UPDATE wa_bill_photos SET used=TRUE WHERE phone=%s AND NOT used", (phone,))
     name = party["name"] if party else (want or "Transporter")
     n = len(readable)
-    head = f"🧾 *{name}* — {n} bill{'s' if n > 1 else ''} read"
+    head = (f"🧾 *{name}* — {len(photos)} photo{'s' if len(photos) > 1 else ''} received, "
+            f"{'all' if n == len(photos) else n} read")
     if by_no and n > 1:
         head += f" (bill no. {min(nums)} → {max(nums)})"
     if failed:
-        head += f"\n⚠ Photo {', '.join(map(str, failed))} could not be read — it is left out (send it again after)."
+        head += (f"\n⚠ Photo {', '.join(map(str, failed))} could not be read. Send {'it' if len(failed) == 1 else 'them'} "
+                 "again now — it joins these bills.")
     if n == 1:
         return {"mode": "billq", "step": "dates", "bid": bid}, head + "\n\n" + _date_question(cur, bid)
     return ({"mode": "billq", "step": "serial", "bid": bid},
@@ -131,7 +133,14 @@ def _guess_start(cur, bid):
     read = votes.most_common(1)[0][0] if votes else None
     end = last_end(cur, party_id, bid)
     if end:
-        return end + timedelta(days=1), end, read
+        s = end + timedelta(days=1)
+        n = len(pages)
+        # the history is trusted unless it is clearly off: bills read 3+ days away, or an end date in the future
+        if read and (abs((s - read).days) > 2 or s + timedelta(days=n - 1) > today()):
+            return read, end, read
+        if not read and s + timedelta(days=n - 1) > today():
+            return None, end, read
+        return s, end, read
     return read, None, read
 
 
@@ -151,6 +160,8 @@ def _date_question(cur, bid):
         q += f"\n_(last {_party_name(cur, bid)} bill ended {last:%d/%m/%Y}"
         if read and read != s:
             q += f"; the first bill looks like {read:%d/%m}"
+        elif s != last + timedelta(days=1):
+            q += f" — these bills are read as starting {s:%d/%m}"
         q += ")_"
     return q
 
@@ -367,3 +378,43 @@ def _photo(p):
         from .wa import download_media
         return download_media(p["media_id"])
     raise UserError("the photo is no longer available")
+
+
+def _renumber(cur, bid):
+    pages = _pages(cur, bid)
+    nums = [_n((p["raw"] or {}).get("bill_no")) for p in pages]
+    if all(nums) and len(set(nums)) == len(nums):
+        pages = [p for _, p in sorted(zip(nums, pages), key=lambda x: x[0])]
+    for k, p in enumerate(pages, 1):
+        cur.execute("UPDATE msg_bills SET page_no=%s WHERE id=%s", (k, p["id"]))
+    return pages, nums
+
+
+def add_late(cur, phone, state, pid):
+    """A photo that arrives while the questions are open joins the same bills; the question is asked again."""
+    from .scan import bill_summary, page_entry_date
+    from .wa import read_bill_photo
+    bid = state["bid"]
+    cur.execute("SELECT * FROM wa_bill_photos WHERE id=%s", (pid,))
+    ph = cur.fetchone()
+    if not ph["raw"]:
+        read_bill_photo(cur, pid)
+        cur.execute("SELECT * FROM wa_bill_photos WHERE id=%s", (pid,))
+        ph = cur.fetchone()
+    if not ph["raw"]:
+        return "📷 Photo received but it could not be read — please send it again (flat and sharp)."
+    cur.execute("SELECT 1 FROM msg_bills WHERE batch_id=%s AND media_id=%s", (bid, ph["media_id"]))
+    if not cur.fetchone():
+        s = bill_summary(ph["raw"])
+        cur.execute("""INSERT INTO msg_bills (batch_id, raw, photo_path, media_id, page_no, bill_date, read_total)
+                       VALUES (%s,%s,%s,%s,999,%s,%s)""",
+                    (bid, json.dumps(ph["raw"]), ph["photo_path"] or "", ph["media_id"], page_entry_date(ph["raw"]), s["total"]))
+    cur.execute("UPDATE wa_bill_photos SET used=TRUE WHERE id=%s", (pid,))
+    pages, nums = _renumber(cur, bid)
+    n = len(pages)
+    head = f"📷 Added — now *{n} bills*"
+    if all(nums) and len(set(nums)) == len(nums):
+        head += f" (bill no. {min(nums)} → {max(nums)})"
+    if state.get("step") == "serial":
+        return head + f".\n\n*Question 1:* Are these {n} bills in serial — one day each, one after another? (yes / no)"
+    return head + ".\n\n" + _date_question(cur, bid)

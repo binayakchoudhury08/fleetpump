@@ -737,3 +737,7 @@ ALTER TABLE pump.msg_bills ADD COLUMN IF NOT EXISTS final_total NUMERIC(14,2);
 ALTER TABLE pump.msg_bills ADD COLUMN IF NOT EXISTS corrected TEXT;
 ALTER TABLE pump.msg_bills ADD COLUMN IF NOT EXISTS media_id TEXT;
 ALTER TABLE pump.wa_bill_photos ADD COLUMN IF NOT EXISTS photo_path TEXT NOT NULL DEFAULT '';
+
+-- a bill photo is saved the moment it arrives (its own transaction) — a slow read can never lose it
+ALTER TABLE pump.wa_bill_photos ADD COLUMN IF NOT EXISTS msg_id TEXT;
+CREATE UNIQUE INDEX IF NOT EXISTS wa_bill_photos_msg ON pump.wa_bill_photos (msg_id) WHERE msg_id IS NOT NULL;

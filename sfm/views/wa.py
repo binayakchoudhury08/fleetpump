@@ -131,6 +131,7 @@ def receive():
 
 def _process(msgs):
     from .. import wa
+    g.wa_t0 = time.time()
     allowed = wa.owners()
     jobs = []
     for msg in msgs:
