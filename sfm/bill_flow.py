@@ -76,6 +76,51 @@ def last_end(cur, party_id, not_bid=None):
     return None
 
 
+def best_order(dates, nums):
+    """Order of the bill pages, from three signals that each can be wrong once in a while:
+    the Date-column date (strongest), the bill number, and the order the photos were sent (weakest).
+    The order that agrees with the most pairs wins — one misread date or bill number cannot move a page."""
+    import itertools
+    n = len(dates)
+    if n <= 1:
+        return list(range(n))
+    known = sorted(x for x in nums if x)
+    med = known[len(known) // 2] if known else None
+    nums = [x if x and med and abs(x - med) <= 15 * n else None for x in nums]       # 1768 among 1246…1288 → ignored
+    dup = Counter(d for d in dates if d)
+    W = {}
+    for i in range(n):
+        for j in range(n):
+            if i == j:
+                continue
+            w = 0.0
+            if dates[i] and dates[j] and dates[i] != dates[j]:
+                dw = 0.75 if dup[dates[i]] > 1 or dup[dates[j]] > 1 else 2.0   # a date seen twice: one of them is misread
+                w += dw if dates[i] < dates[j] else -dw
+            if nums[i] and nums[j] and nums[i] != nums[j]:
+                w += 1.5 if nums[i] < nums[j] else -1.5
+            w += 0.5 if i < j else -0.5
+            W[i, j] = w                                   # > 0: i should come before j
+
+    def score(order):
+        return sum(W[a, b] for k, a in enumerate(order) for b in order[k + 1:])
+    if n <= 8:
+        return list(max(itertools.permutations(range(n)), key=score))
+    order = sorted(range(n), key=lambda i: (dates[i] is None, dates[i] or date.max, nums[i] or 0, i))
+    improved = True
+    while improved:                                       # move single pages while it helps
+        improved = False
+        for i in range(n):
+            for j in range(n):
+                if i == j:
+                    continue
+                o = order[:]
+                o.insert(j, o.pop(i))
+                if score(o) > score(order) + 1e-9:
+                    order, improved = o, True
+    return order
+
+
 # ------------------------------------------------------------------ 1. photos → draft
 def start(cur, phone, want=None, user="owner"):
     """All photos sent since 'bill' → a draft in the history, then question 1."""
@@ -96,8 +141,8 @@ def start(cur, phone, want=None, user="owner"):
         party, _ = match_party(cur, want or (names.most_common(1)[0][0] if names else ""))   # the name most bills agree on
     # page order: printed/written bill numbers when every page has a different one, else the order they arrived
     nums = [_n(p["raw"].get("bill_no")) for p in readable]
+    order = best_order([page_entry_date(p["raw"]) for p in readable], nums)
     by_no = all(nums) and len(set(nums)) == len(nums)
-    order = sorted(range(len(readable)), key=lambda i: nums[i]) if by_no else list(range(len(readable)))
     cur.execute("""INSERT INTO msg_batches (created_by, party_id, source, updated_at) VALUES (%s,%s,'whatsapp',NOW())
                    RETURNING id""", (f"{user} (WhatsApp)", party["id"] if party else None))
     bid = cur.fetchone()["id"]
@@ -113,8 +158,8 @@ def start(cur, phone, want=None, user="owner"):
     n = len(readable)
     head = (f"🧾 *{name}* — {len(photos)} photo{'s' if len(photos) > 1 else ''} received, "
             f"{'all' if n == len(photos) else n} read")
-    if by_no and n > 1:
-        head += f" (bill no. {min(nums)} → {max(nums)})"
+    if n > 1 and any(nums):
+        head += "\nOrder: " + " → ".join(str(nums[i] or f"photo {i + 1}") for i in order)
     if failed:
         head += (f"\n⚠ Photo {', '.join(map(str, failed))} could not be read. Send {'it' if len(failed) == 1 else 'them'} "
                  "again now — it joins these bills.")
@@ -224,7 +269,8 @@ def finish(cur, bid, changed=None):
         tail = changed + "\n" + tail
     tail += ("Forward the message above to the transporter.\n"
              "If a day's amount is wrong, reply *correct 12/12* (I read that bill again), "
-             "or set it yourself: *12/12 = 60678*. Reply *ok* when it's right.")
+             "or set it yourself: *12/12 = 60678*. Two days in the wrong place? *swap 7/12 12/12*. "
+             "Reply *ok* when it's right.")
     return {"mode": "billq", "step": "fix", "bid": bid}, {"texts": [text, tail]}
 
 
@@ -319,6 +365,16 @@ def fix(cur, bid, t, state):
     from .scan import indian
     if t in END or t in YES:
         return {}, "👍 Saved in Settings → Bill Messages. Send *bill* for the next one."
+    sw = re.fullmatch(r"(?:swap|exchange|interchange|badlo)\s+(\S+(?:\s+[a-z]{3,9})?)\s+(?:and\s+|with\s+|&\s*|<->\s*)?(\S+(?:\s+[a-z]{3,9})?)", t)
+    if sw and user_date(sw.group(1)) and user_date(sw.group(2)):      # swap 7/12 12/12 → the two bills change days
+        d1, d2 = user_date(sw.group(1)), user_date(sw.group(2))
+        p1, p2 = _page_on(cur, bid, d1), _page_on(cur, bid, d2)
+        if not p1 or not p2:
+            return state, _which(cur, bid, d1 if not p1 else d2)
+        cur.execute("UPDATE msg_bills SET bill_date=%s WHERE id=%s", (d2, p1["id"]))
+        cur.execute("UPDATE msg_bills SET bill_date=%s WHERE id=%s", (d1, p2["id"]))
+        _log(cur, bid, f"swapped {d1:%d/%m} and {d2:%d/%m}")
+        return finish(cur, bid, f"🔀 {d1:%d/%m} and {d2:%d/%m} swapped. New message above.")
     m = re.fullmatch(rf"(?:{FIX_WORDS}\s+)?(?:bill\s+)?(?:of\s+)?([\w/\-.: ]+?)\s*(?:=|:|-|is|ko|to|rs\.?|₹|\s)\s*₹?\s*([\d,]{{3,9}})(?:\.\d+)?", t)
     if m and user_date(m.group(1)):                     # 12/12 = 60678 → set by hand
         d, amt = user_date(m.group(1)), Decimal(m.group(2).replace(",", ""))
@@ -394,10 +450,10 @@ def _photo(p):
 
 
 def _renumber(cur, bid):
-    pages = _pages(cur, bid)
+    from .scan import page_entry_date
+    pages = sorted(_pages(cur, bid), key=lambda p: p["id"])            # arrival order
     nums = [_n((p["raw"] or {}).get("bill_no")) for p in pages]
-    if all(nums) and len(set(nums)) == len(nums):
-        pages = [p for _, p in sorted(zip(nums, pages), key=lambda x: x[0])]
+    pages = [pages[i] for i in best_order([page_entry_date(p["raw"] or {}) for p in pages], nums)]
     for k, p in enumerate(pages, 1):
         cur.execute("UPDATE msg_bills SET page_no=%s WHERE id=%s", (k, p["id"]))
     return pages, nums
@@ -426,8 +482,8 @@ def add_late(cur, phone, state, pid):
     pages, nums = _renumber(cur, bid)
     n = len(pages)
     head = f"📷 Added — now *{n} bills*"
-    if all(nums) and len(set(nums)) == len(nums):
-        head += f" (bill no. {min(nums)} → {max(nums)})"
+    if any(nums):
+        head += "\nOrder: " + " → ".join(str(_n((p["raw"] or {}).get("bill_no")) or f"page {k + 1}") for k, p in enumerate(pages))
     if state.get("step") == "serial":
         return head + f".\n\n*Question 1:* Are these {n} bills in serial — one day each, one after another? (yes / no)"
     return head + ".\n\n" + _date_question(cur, bid)
