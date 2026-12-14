@@ -899,6 +899,17 @@ def handle(cur, phone, user, msg):
         return (f"📷 {n} bill{'s' if n > 1 else ''} received ({c_['ok']} read). Send more, or *done* to make the message."
                 if n == 1 or n % 3 == 0 else None)
 
+    # ---- bill message questions (serial? dates?) and corrections after the message
+    if mtype == "text" and state.get("mode") == "billq":
+        from . import bill_flow
+        new_state, reply = bill_flow.answer(cur, phone, state, low, text)
+        if reply is not None:
+            save_state(cur, phone, new_state, touch=True)
+            return reply
+        if state.get("step") == "fix":                    # a new command after the message: it is finished
+            save_state(cur, phone, {}, touch=True)
+            state = {}
+
     if low in ("cancel", "stop", "no") and state.get("mode"):
         save_state(cur, phone, {}, touch=True)
         return "Cancelled. Send *menu* for options."
@@ -916,8 +927,10 @@ def handle(cur, phone, user, msg):
         cur.execute("SELECT id FROM wa_bill_photos WHERE phone=%s AND NOT used AND raw IS NULL ORDER BY id LIMIT 3", (phone,))
         for r in cur.fetchall():                    # a photo that failed earlier gets one more try now
             read_bill_photo(cur, r["id"])
-        save_state(cur, phone, {}, touch=True)
-        return bill_message_from_photos(cur, phone, state.get("party"))
+        from . import bill_flow
+        new_state, reply = bill_flow.start(cur, phone, state.get("party"), (user.get("username") or "owner"))
+        save_state(cur, phone, new_state or {}, touch=True)
+        return reply
 
     if low.startswith("join "):                 # Twilio Sandbox join message
         save_state(cur, phone, {}, touch=True)
@@ -1150,8 +1163,17 @@ def read_bill_photo(cur, pid):
     r = cur.fetchone()
     try:
         data, mime = download_media(r["media_id"])
+        path = ""
+        try:                                        # keep the photo for the Bill Messages history
+            from . import storage
+            if storage.ready():
+                import uuid as _u
+                path = f"bill-messages/{today():%Y-%m}/wa-{_u.uuid4().hex}.{'png' if mime == 'image/png' else 'jpg'}"
+                storage.put(path, data, mime)
+        except Exception:
+            path = ""
         raw = read_bill_total(data, mime)
-        cur.execute("UPDATE wa_bill_photos SET raw=%s, error=NULL WHERE id=%s", (json.dumps(raw), pid))
+        cur.execute("UPDATE wa_bill_photos SET raw=%s, error=NULL, photo_path=%s WHERE id=%s", (json.dumps(raw), path, pid))
     except Exception as e:
         cur.execute("UPDATE wa_bill_photos SET error=%s WHERE id=%s", (str(e)[:200], pid))
 

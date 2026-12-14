@@ -217,7 +217,7 @@ check(x["label"] == "211026", "top 22/10, entries 21/10 → Bill 211026")
 x = scan.bill_summary({"top_date": "22.10.26", "entry_dates": ["20.10.26", "''", "21.10.26"], "total_amount": "5", "amounts": ["5"]})
 check(x["label"] == "211026" and x["several_dates"], "entries on two dates → latest entry date, and pointed out")
 x = scan.bill_summary({"top_date": "22.10.26", "entry_dates": [], "total_amount": "5", "amounts": ["5"]})
-check(x["label"] == "221026" and x["no_entry_date"], "no entry date readable → top date used, and pointed out")
+check(x["date"] is None and x["no_entry_date"], "no entry date readable → the top date is NOT used, and pointed out")
 USED = []
 def only38_get(url, headers=None, params=None, timeout=None):
     return Resp(200, {"models": [{"name": "models/gemini-3.8-flash", "supportedGenerationMethods": ["generateContent"]}]})

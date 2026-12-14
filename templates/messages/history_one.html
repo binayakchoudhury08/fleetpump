@@ -1,0 +1,29 @@
+{% extends "base.html" %}{% block title %}Bill message · {{ b.party_name or '' }}{% endblock %}
+{% block content %}
+<div class="pagehead"><div class="grow"><h1>{{ b.party_name or 'Bill message' }}</h1>
+<p>Made {{ b.created_at.strftime('%d %b %Y, %I:%M %p') }} via {{ 'WhatsApp' if b.source == 'whatsapp' else 'website' }} by {{ b.created_by or '—' }}
+{% if b.start_date %} · bills {{ b.start_date.strftime('%d/%m/%Y') }} → {{ b.end_date.strftime('%d/%m/%Y') }}{% if b.serial %} (serial, one day each){% endif %}{% endif %}</p></div>
+<div class="btnrow"><a class="btn small secondary" href="{{ url_for('messages.history') }}">← All bill messages</a>
+{% if b.source != 'whatsapp' %}<a class="btn small secondary" href="{{ url_for('messages.batch', bid=b.id) }}">Edit</a>{% endif %}</div></div>
+
+<div class="grid2" style="align-items:start">
+<section class="section"><header><h2>Message sent</h2><button class="btn small secondary" type="button" onclick="navigator.clipboard&&navigator.clipboard.writeText(document.getElementById('msgtext').innerText)">Copy</button></header>
+<div class="body"><pre id="msgtext" style="white-space:pre-wrap;font-family:var(--mono,monospace);font-size:15px;margin:0">{{ b.sent_text or 'Not finished yet.' }}</pre></div></section>
+<section class="section"><header><h2>What happened</h2></header><div class="body">
+{% if b.log %}<ul style="margin:0;padding-left:18px;line-height:1.8">{% for x in b.log %}<li>{{ x.text }}</li>{% endfor %}</ul>{% else %}<p class="hint">No corrections — sent as read.</p>{% endif %}
+<p class="hint" style="margin-top:10px">Dates come only from the Date column of the rows (the lower date), never from the date at the top of the bill.</p></div></section>
+</div>
+
+<section class="section"><header><h2>Bills ({{ pages|length }})</h2></header><div class="body flush tablewrap"><table>
+<thead><tr><th>Photo</th><th>Day</th><th>Bill no.</th><th>Date column (read)</th><th class="num">TOTAL read</th><th class="num">Lines add up to</th><th class="num">In message</th><th>Note</th></tr></thead><tbody>
+{% for p in pages %}<tr>
+<td>{% if p.photo %}<a href="{{ url_for('messages.photo', mid=p.id) }}" target="_blank" rel="noopener"><img src="{{ url_for('messages.photo', mid=p.id) }}" alt="Bill photo" loading="lazy" style="width:64px;height:84px;object-fit:cover;border-radius:6px;border:1px solid var(--line)"></a>{% else %}<span class="muted">—</span>{% endif %}</td>
+<td><b>{{ p.date.strftime('%d/%m/%Y') if p.date else '—' }}</b></td>
+<td>{{ p.bill_no or '—' }}</td>
+<td>{{ p.written_date.strftime('%d/%m/%Y') if p.written_date else '—' }}{% if p.written_date and p.date and p.written_date != p.date %} <span class="badge open">read differently</span>{% endif %}</td>
+<td class="num">{{ indian(p.read_total) }}</td>
+<td class="num">{{ indian(p.rows_sum) }}{% if p.ok %} ✅{% else %} ⚠{% endif %}</td>
+<td class="num"><b>{{ indian(p.final) }}</b></td>
+<td>{{ p.corrected or '' }}</td></tr>{% endfor %}
+</tbody><tfoot><tr><td colspan="6">Total</td><td class="num">{{ indian(pages|sum(attribute='final')) }}</td><td></td></tr></tfoot></table></div></section>
+{% endblock %}

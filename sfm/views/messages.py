@@ -125,3 +125,58 @@ def sent(bid):
         cur.execute("UPDATE msg_batches SET sent_text=%s, party_id=COALESCE(%s, party_id) WHERE id=%s", (text, pid, bid))
         audit(cur, "create", "bill_message", bid, (text.splitlines()[0] if text else "") + " — bill message prepared")
     return jsonify({"ok": True})
+
+
+# ------------------------------------------------------------------ Settings → Bill Messages (history)
+def _history_pages(cur, bid):
+    from ..scan import bill_summary, page_entry_date
+    cur.execute("SELECT * FROM msg_bills WHERE batch_id=%s ORDER BY page_no NULLS LAST, id", (bid,))
+    out = []
+    for r in cur.fetchall():
+        s = bill_summary(r["raw"] or {})
+        raw = r["raw"] or {}
+        read_total = r["read_total"] if r["read_total"] is not None else s["total"]
+        out.append(dict(id=r["id"], page_no=r["page_no"], photo=bool(r["photo_path"]),
+                        date=r["bill_date"] or s["date"], written_date=page_entry_date(raw),
+                        top_date=s.get("top_date"), bill_no=raw.get("bill_no") or "",
+                        read_total=read_total, final=r["final_total"] if r["final_total"] is not None else read_total,
+                        rows_sum=s["rows_sum"], ok=s["ok"], corrected=r["corrected"], reader=raw.get("_reader") or ""))
+    out.sort(key=lambda x: (x["date"] is None, x["date"] or today(), x["page_no"] or 0))
+    return out
+
+
+@bp.route("/settings/bill-messages")
+@login_required("transport_enter|bills")
+def history():
+    pid = int(request.args.get("party") or 0) or None
+    with db.tx() as cur:
+        cur.execute("SELECT id, name FROM parties ORDER BY name")
+        parties = cur.fetchall()
+        cur.execute(f"""SELECT b.*, p.name AS party_name, (SELECT COUNT(*) FROM msg_bills m WHERE m.batch_id=b.id) AS pages
+                        FROM msg_batches b LEFT JOIN parties p ON p.id=b.party_id
+                        WHERE EXISTS (SELECT 1 FROM msg_bills m WHERE m.batch_id=b.id) {'AND b.party_id=%s' if pid else ''}
+                        ORDER BY b.id DESC LIMIT 200""", (pid,) if pid else ())
+        rows = cur.fetchall()
+    for r in rows:
+        if not r["end_date"] and r["sent_text"]:
+            import re as _re
+            m = _re.search(r"Bill upto (\d{2}/\d{2}/\d{4})", r["sent_text"])
+            r["upto"] = m.group(1) if m else ""
+        if r["total"] is None and r["sent_text"]:
+            import re as _re
+            m = _re.search(r"TOTAL\s*=\s*([\d,]+)", r["sent_text"])
+            r["total_text"] = m.group(1) if m else ""
+    return render_template("messages/history.html", rows=rows, parties=parties, pid=pid)
+
+
+@bp.route("/settings/bill-messages/<int:bid>")
+@login_required("transport_enter|bills")
+def history_one(bid):
+    from ..scan import indian
+    with db.tx() as cur:
+        cur.execute("SELECT b.*, p.name AS party_name FROM msg_batches b LEFT JOIN parties p ON p.id=b.party_id WHERE b.id=%s", (bid,))
+        b = cur.fetchone()
+        if not b:
+            abort(404)
+        pages = _history_pages(cur, bid)
+    return render_template("messages/history_one.html", b=b, pages=pages, indian=indian)

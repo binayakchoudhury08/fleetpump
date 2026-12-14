@@ -40,9 +40,9 @@
       'admin.settings': [('Station Info', url_for('admin.settings') ~ '#general', 'setup'), ('Fuel Prices', url_for('admin.settings') ~ '#rates', 'setup'),
                          ('Payment Methods', url_for('admin.settings') ~ '#modes', 'setup'), ('Users', url_for('auth.users'), 'users'),
                          ('Permissions', url_for('admin.permissions'), 'owner'), ('Temporary Access', url_for('admin.access'), 'owner'),
-                         ('Automation', url_for('main.automation_settings'), 'owner'), ('Photos', url_for('admin.settings') ~ '#photo', 'owner'),
+                         ('Automation', url_for('main.automation_settings'), 'owner'), ('Bill Messages', url_for('messages.history'), 'bills'), ('Photos', url_for('admin.settings') ~ '#photo', 'owner'),
                          ('System', url_for('admin.settings') ~ '#history', 'setup')] } %}
-    {% set SETTINGS_EPS = ('admin.settings','auth.users','admin.permissions','admin.access','main.automation','admin.storage') %}
+    {% set SETTINGS_EPS = ('admin.settings','auth.users','admin.permissions','admin.access','main.automation','admin.storage','messages.history') %}
     {% for e, icon, label, desc, color, perm, match in M.MODULES if allowed(perm)|trim != '' %}
       {% if e in SUB %}
       {% set here_ = ep.startswith(match) or (e == 'admin.settings' and ep.startswith(SETTINGS_EPS)) %}

@@ -1,0 +1,18 @@
+{% extends "base.html" %}{% block title %}Bill Messages{% endblock %}
+{% block content %}
+<div class="pagehead"><div class="grow"><h1>Bill Messages</h1><p>Every bill message made on WhatsApp or here: the photos, each day's total, the message sent and any corrections.</p></div>
+<div class="btnrow"><a class="btn small" href="{{ url_for('messages.index') }}">+ New bill message</a></div></div>
+<form method="get" class="btnrow" style="margin-bottom:12px"><select name="party" style="width:auto" onchange="this.form.submit()"><option value="">All transporters</option>
+{% for p in parties %}<option value="{{ p.id }}" {{ 'selected' if p.id == pid }}>{{ p.name }}</option>{% endfor %}</select></form>
+<section class="section"><div class="body flush tablewrap"><table><thead><tr><th>Made</th><th>Transporter</th><th>Bills from → to</th><th class="num">Bills</th><th class="num">Total</th><th>Via</th><th></th></tr></thead><tbody>
+{% for r in rows %}<tr>
+<td>{{ r.created_at.strftime('%d %b %Y, %I:%M %p') }}</td>
+<td><b>{{ r.party_name or '—' }}</b></td>
+<td>{% if r.start_date %}{{ r.start_date.strftime('%d/%m/%Y') }} → {{ r.end_date.strftime('%d/%m/%Y') }}{% if r.serial %} <span class="badge">serial</span>{% endif %}{% elif r.upto %}upto {{ r.upto }}{% else %}<span class="muted">—</span>{% endif %}</td>
+<td class="num">{{ r.pages }}</td>
+<td class="num"><b>{% if r.total is not none %}{{ r.total|inr }}{% elif r.total_text %}₹{{ r.total_text }}{% else %}–{% endif %}</b></td>
+<td>{{ 'WhatsApp' if r.source == 'whatsapp' else 'Website' }}{% if r.log and r.log|length %} <span class="badge open">{{ r.log|length }} change{{ 's' if r.log|length > 1 }}</span>{% endif %}</td>
+<td><a class="btn small secondary" href="{{ url_for('messages.history_one', bid=r.id) }}">Open</a></td></tr>
+{% else %}<tr><td colspan="7" class="empty">No bill messages yet. Send <b>bill</b> on WhatsApp, then the photos, then <b>done</b>.</td></tr>{% endfor %}
+</tbody></table></div></section>
+{% endblock %}

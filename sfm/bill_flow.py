@@ -1,0 +1,369 @@
+"""WhatsApp Bill Message, step by step.
+
+photos → *done* → (1) "in serial, one day each?" → (2) "start 07/12 → end 13/12?" → the message.
+After the message: *correct 12/12* reads that day's bill again; *12/12 = 60678* sets it by hand; *ok* ends.
+
+Dates come ONLY from the Date column of the rows (the lower date) — never from the date at the top of the bill.
+Everything is kept in msg_batches / msg_bills, shown in Settings → Bill Messages.
+"""
+import json
+import re
+from collections import Counter
+from datetime import date, timedelta
+from decimal import Decimal
+
+from .util import today
+
+YES = {"yes", "y", "ok", "okay", "haan", "ha", "han", "hn", "ji", "correct", "right", "sahi", "yes it is", "yup", "yeah"}
+NO = {"no", "n", "nahi", "nhi", "na", "nope", "wrong", "galat"}
+END = {"ok", "okay", "done", "thanks", "thank you", "fine", "good", "theek", "thik", "perfect", "send", "bas", "👍"}
+MONTHS = {m: i for i, m in enumerate(["jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec"], 1)}
+
+
+def user_date(s):
+    """'7/12', '7-12-26', '07/12/2026', '7 dec', '7 december 2026' → date (the year is guessed: never in the future)."""
+    from .scan import parse_date
+    s = (s or "").strip().lower().rstrip(".?!")
+    m = re.fullmatch(r"(\d{1,2})\s*[./\-: ]\s*(\d{1,2})(?:\s*[./\-: ]\s*(\d{2,4}))?", s)
+    if m:
+        dd, mm, yy = m.group(1), m.group(2), m.group(3)
+    else:
+        m = re.fullmatch(r"(\d{1,2})(?:st|nd|rd|th)?\s*([a-z]{3})[a-z]*\.?(?:\s*,?\s*(\d{2,4}))?", s)
+        if not m or m.group(2) not in MONTHS:
+            return None
+        dd, mm, yy = m.group(1), str(MONTHS[m.group(2)]), m.group(3)
+    if yy:
+        return parse_date(f"{dd}.{mm}.{yy}")
+    d = parse_date(f"{dd}.{mm}.{today().year}")
+    if d and d > today() + timedelta(days=3):
+        d = parse_date(f"{dd}.{mm}.{today().year - 1}")
+    return d
+
+
+def _n(v):
+    try:
+        return int(re.sub(r"\D", "", str(v or "")) or 0) or None
+    except ValueError:
+        return None
+
+
+def _pages(cur, bid):
+    cur.execute("SELECT * FROM msg_bills WHERE batch_id=%s ORDER BY page_no NULLS LAST, id", (bid,))
+    return cur.fetchall()
+
+
+def _log(cur, bid, text):
+    cur.execute("UPDATE msg_batches SET log = log || %s::jsonb, updated_at=NOW() WHERE id=%s",
+                (json.dumps([{"at": today().isoformat(), "text": text}]), bid))
+
+
+def last_end(cur, party_id, not_bid=None):
+    """The last day already billed for this party (from Bill Message history)."""
+    if not party_id:
+        return None
+    cur.execute("""SELECT end_date, sent_text FROM msg_batches WHERE party_id=%s AND id <> %s
+                   AND (end_date IS NOT NULL OR sent_text LIKE '%%Bill upto%%') ORDER BY id DESC LIMIT 5""",
+                (party_id, not_bid or 0))
+    for r in cur.fetchall():
+        if r["end_date"]:
+            return r["end_date"]
+        m = re.search(r"Bill upto (\d{1,2})/(\d{1,2})/(\d{4})", r["sent_text"] or "")
+        if m:
+            try:
+                return date(int(m.group(3)), int(m.group(2)), int(m.group(1)))
+            except ValueError:
+                pass
+    return None
+
+
+# ------------------------------------------------------------------ 1. photos → draft
+def start(cur, phone, want=None, user="owner"):
+    """All photos sent since 'bill' → a draft in the history, then question 1."""
+    from .scan import bill_summary, match_party, page_entry_date
+    cur.execute("SELECT * FROM wa_bill_photos WHERE phone=%s AND NOT used ORDER BY id", (phone,))
+    photos = cur.fetchall()
+    if not photos:
+        return None, "No photos yet. Send *bill*, then the bill photos, then *done*."
+    readable = [p for p in photos if p["raw"]]
+    failed = [i + 1 for i, p in enumerate(photos) if not p["raw"]]
+    if not readable:
+        cur.execute("UPDATE wa_bill_photos SET used=TRUE WHERE phone=%s AND NOT used", (phone,))
+        return None, "❌ None of the photos could be read. Retake them flat and sharp, then send *bill* again."
+    party = None
+    if want or readable:
+        party, _ = match_party(cur, want or next((p["raw"].get("party") for p in readable if p["raw"].get("party")), ""))
+    # page order: printed/written bill numbers when every page has a different one, else the order they arrived
+    nums = [_n(p["raw"].get("bill_no")) for p in readable]
+    by_no = all(nums) and len(set(nums)) == len(nums)
+    order = sorted(range(len(readable)), key=lambda i: nums[i]) if by_no else list(range(len(readable)))
+    cur.execute("""INSERT INTO msg_batches (created_by, party_id, source, updated_at) VALUES (%s,%s,'whatsapp',NOW())
+                   RETURNING id""", (f"{user} (WhatsApp)", party["id"] if party else None))
+    bid = cur.fetchone()["id"]
+    for k, i in enumerate(order, 1):
+        p = readable[i]
+        s = bill_summary(p["raw"])
+        cur.execute("""INSERT INTO msg_bills (batch_id, raw, photo_path, media_id, page_no, bill_date, read_total)
+                       VALUES (%s,%s,%s,%s,%s,%s,%s)""",
+                    (bid, json.dumps(p["raw"]), p["photo_path"] or "", p["media_id"], k, page_entry_date(p["raw"]),
+                     s["total"]))
+    cur.execute("UPDATE wa_bill_photos SET used=TRUE WHERE phone=%s AND NOT used", (phone,))
+    name = party["name"] if party else (want or "Transporter")
+    n = len(readable)
+    head = f"🧾 *{name}* — {n} bill{'s' if n > 1 else ''} read"
+    if by_no and n > 1:
+        head += f" (bill no. {min(nums)} → {max(nums)})"
+    if failed:
+        head += f"\n⚠ Photo {', '.join(map(str, failed))} could not be read — it is left out (send it again after)."
+    if n == 1:
+        return {"mode": "billq", "step": "dates", "bid": bid}, head + "\n\n" + _date_question(cur, bid)
+    return ({"mode": "billq", "step": "serial", "bid": bid},
+            head + f"\n\n*Question 1:* Are these {n} bills in serial — one day each, one after another? (yes / no)")
+
+
+# ------------------------------------------------------------------ 2. dates
+def _guess_start(cur, bid):
+    """Start date for serial bills: the day after the party's last bill; else the date most pages agree on
+    (each page's lower date minus its place in the series — one misread 7↔9 cannot move it)."""
+    cur.execute("SELECT party_id FROM msg_batches WHERE id=%s", (bid,))
+    party_id = cur.fetchone()["party_id"]
+    pages = _pages(cur, bid)
+    votes = Counter(p["bill_date"] - timedelta(days=k) for k, p in enumerate(pages) if p["bill_date"])
+    read = votes.most_common(1)[0][0] if votes else None
+    end = last_end(cur, party_id, bid)
+    if end:
+        return end + timedelta(days=1), end, read
+    return read, None, read
+
+
+def _date_question(cur, bid):
+    pages = _pages(cur, bid)
+    n = len(pages)
+    s, last, read = _guess_start(cur, bid)
+    if n == 1:
+        d = pages[0]["bill_date"] or s
+        if not d:
+            return "What is the date of this bill (the date in the Date column)? e.g. *7/12*"
+        return f"*Question:* Is this bill of *{d:%d/%m/%Y}*? (yes / no)"
+    if not s:
+        return f"*Question 2:* What is the start date (first bill's Date column)? e.g. *7/12*"
+    q = f"*Question 2:* Start *{s:%d/%m/%Y}* → end *{s + timedelta(days=n - 1):%d/%m/%Y}*? (yes / no)"
+    if last:
+        q += f"\n_(last {_party_name(cur, bid)} bill ended {last:%d/%m/%Y}"
+        if read and read != s:
+            q += f"; the first bill looks like {read:%d/%m}"
+        q += ")_"
+    return q
+
+
+def _party_name(cur, bid):
+    cur.execute("SELECT p.name FROM msg_batches b LEFT JOIN parties p ON p.id=b.party_id WHERE b.id=%s", (bid,))
+    r = cur.fetchone()
+    return (r and r["name"]) or "the"
+
+
+def _serial(cur, bid, s):
+    for k, p in enumerate(_pages(cur, bid)):
+        cur.execute("UPDATE msg_bills SET bill_date=%s WHERE id=%s", (s + timedelta(days=k), p["id"]))
+    cur.execute("UPDATE msg_batches SET serial=TRUE WHERE id=%s", (bid,))
+
+
+# ------------------------------------------------------------------ 3. the message
+def build(cur, bid):
+    from .scan import indian
+    cur.execute("SELECT b.*, p.name AS party_name FROM msg_batches b LEFT JOIN parties p ON p.id=b.party_id WHERE b.id=%s", (bid,))
+    b = cur.fetchone()
+    pages = sorted(_pages(cur, bid), key=lambda p: (p["bill_date"] is None, p["bill_date"] or date.max, p["page_no"] or 0))
+    name = b["party_name"] or "Transporter"
+    total = sum((Decimal(p["final_total"] if p["final_total"] is not None else p["read_total"] or 0) for p in pages), Decimal(0))
+    dated = [p["bill_date"] for p in pages if p["bill_date"]]
+    end = max(dated) if dated else None
+    lines = [name, f"Bill upto {end:%d/%m/%Y}" if end else "Bill upto", ""]
+    for p in pages:
+        amt = p["final_total"] if p["final_total"] is not None else p["read_total"] or 0
+        label = p["bill_date"].strftime("%d%m%y") if p["bill_date"] else (p["raw"] or {}).get("bill_no") or f"page {p['page_no']}"
+        lines.append(f"Bill {label} = {indian(amt)}")
+    lines += ["--------------------", f"TOTAL = {indian(total)}"]
+    text = "\n".join(lines)
+    cur.execute("""UPDATE msg_batches SET sent_text=%s, start_date=%s, end_date=%s, total=%s, updated_at=NOW()
+                   WHERE id=%s""", (text, min(dated) if dated else None, end, total, bid))
+    return text, pages
+
+
+def _notes(pages):
+    from .scan import bill_summary, indian
+    out = []
+    for p in pages:
+        s = bill_summary(p["raw"] or {})
+        lab = p["bill_date"].strftime("%d/%m") if p["bill_date"] else f"page {p['page_no']}"
+        if p["corrected"]:
+            out.append(f"✏ {lab}: {p['corrected']}")
+        elif not s["ok"]:
+            out.append(f"⚠ {lab}: TOTAL {indian(s['total'])} ≠ lines {indian(s['rows_sum'])} — please check")
+    return out
+
+
+def finish(cur, bid, changed=None):
+    text, pages = build(cur, bid)
+    notes = _notes(pages)
+    tail = ("\n".join(notes) + "\n\n" if notes else "✅ Every TOTAL matches its lines.\n\n")
+    if changed:
+        tail = changed + "\n" + tail
+    tail += ("Forward the message above to the transporter.\n"
+             "If a day's amount is wrong, reply *correct 12/12* (I read that bill again), "
+             "or set it yourself: *12/12 = 60678*. Reply *ok* when it's right.")
+    return {"mode": "billq", "step": "fix", "bid": bid}, {"texts": [text, tail]}
+
+
+# ------------------------------------------------------------------ answers
+def answer(cur, phone, state, low, raw_text):
+    """→ (new_state, reply) or (None, None) when the text is not for this flow (a new command)."""
+    bid = state.get("bid")
+    step = state.get("step")
+    t = re.sub(r"[^\w/\-.=:,₹ ]", "", low).strip()
+    if t in ("cancel", "stop"):
+        return {}, "Bill message stopped. It stays in Settings → Bill Messages."
+    if step == "serial":
+        if t in YES:
+            return {"mode": "billq", "step": "dates", "bid": bid}, _date_question(cur, bid)
+        if t in NO:
+            cur.execute("UPDATE msg_batches SET serial=FALSE WHERE id=%s", (bid,))
+            missing = [p["page_no"] for p in _pages(cur, bid) if not p["bill_date"]]
+            if missing:
+                return ({"mode": "billq", "step": "page_date", "bid": bid, "page": missing[0]},
+                        f"I could not read the date (Date column) of bill {missing[0]}. What is its date? e.g. *9/12*")
+            _log(cur, bid, "not serial — each bill's own Date column used")
+            return finish(cur, bid)
+        return None, None                                # another command — the question stays open
+    if step == "dates":
+        pages = _pages(cur, bid)
+        if t in YES:
+            if len(pages) == 1:
+                d = pages[0]["bill_date"] or _guess_start(cur, bid)[0]
+                if not d:
+                    return {"mode": "billq", "step": "start", "bid": bid}, "What is the date of this bill? e.g. *7/12*"
+                cur.execute("UPDATE msg_bills SET bill_date=%s WHERE id=%s", (d, pages[0]["id"]))
+            else:
+                s = _guess_start(cur, bid)[0]
+                if not s:
+                    return {"mode": "billq", "step": "start", "bid": bid}, "What is the start date? e.g. *7/12*"
+                _serial(cur, bid, s)
+                _log(cur, bid, f"serial from {s:%d/%m/%Y}")
+            return finish(cur, bid)
+        d = user_date(t)
+        if d:                                            # they typed the start date straight away
+            return _set_start(cur, bid, d)
+        if t in NO:
+            return ({"mode": "billq", "step": "start", "bid": bid},
+                    "OK — send the correct start date (first bill), e.g. *7/12*" if len(pages) > 1 else
+                    "OK — send the correct date of this bill, e.g. *7/12*")
+        return None, None
+    if step == "start":
+        d = user_date(t)
+        if not d:
+            return state, "Send the date like *7/12* or *7 dec*."
+        return _set_start(cur, bid, d)
+    if step == "page_date":
+        d = user_date(t)
+        if not d:
+            return state, "Send the date like *9/12*."
+        cur.execute("UPDATE msg_bills SET bill_date=%s WHERE batch_id=%s AND page_no=%s", (d, bid, state.get("page")))
+        missing = [p["page_no"] for p in _pages(cur, bid) if not p["bill_date"]]
+        if missing:
+            return ({"mode": "billq", "step": "page_date", "bid": bid, "page": missing[0]},
+                    f"And the date of bill {missing[0]}?")
+        return finish(cur, bid)
+    if step == "fix":
+        return fix(cur, bid, t, state)
+    return None, None
+
+
+def _set_start(cur, bid, d):
+    pages = _pages(cur, bid)
+    if len(pages) == 1:
+        cur.execute("UPDATE msg_bills SET bill_date=%s WHERE id=%s", (d, pages[0]["id"]))
+    else:
+        _serial(cur, bid, d)
+    _log(cur, bid, f"start date given by owner: {d:%d/%m/%Y}")
+    return finish(cur, bid)
+
+
+FIX_WORDS = r"(?:correct|correction|wrong|fix|check|recheck|re-check|again|galat|change|edit|redo)"
+
+
+def fix(cur, bid, t, state):
+    """After the message: correct one day (read again) or set its amount; *ok* ends."""
+    from .scan import indian
+    if t in END or t in YES:
+        return {}, "👍 Saved in Settings → Bill Messages. Send *bill* for the next one."
+    m = re.fullmatch(rf"(?:{FIX_WORDS}\s+)?(?:bill\s+)?(?:of\s+)?([\w/\-.: ]+?)\s*(?:=|:|-|is|ko|to|rs\.?|₹|\s)\s*₹?\s*([\d,]{{3,9}})(?:\.\d+)?", t)
+    if m and user_date(m.group(1)):                     # 12/12 = 60678 → set by hand
+        d, amt = user_date(m.group(1)), Decimal(m.group(2).replace(",", ""))
+        p = _page_on(cur, bid, d)
+        if not p:
+            return state, _which(cur, bid, d)
+        old = p["final_total"] if p["final_total"] is not None else p["read_total"]
+        cur.execute("UPDATE msg_bills SET final_total=%s, corrected=%s WHERE id=%s",
+                    (amt, f"set by you: {indian(old or 0)} → {indian(amt)}", p["id"]))
+        _log(cur, bid, f"{d:%d/%m} set by owner {old} → {amt}")
+        return finish(cur, bid, f"✏ {d:%d/%m/%Y} changed to {indian(amt)}. New message above.")
+    m = re.fullmatch(rf"(?:{FIX_WORDS}\s+)?(?:the\s+)?(?:bill\s+)?(?:of\s+)?([\w/\-.: ]+?)(?:\s+{FIX_WORDS})?(?:\s+bill)?", t)
+    d = user_date(m.group(1)) if m else None
+    if d and (re.search(FIX_WORDS, t) or user_date(t)):
+        p = _page_on(cur, bid, d)
+        if not p:
+            return state, _which(cur, bid, d)
+        return reread(cur, bid, p, d, state)
+    if re.search(FIX_WORDS, t):
+        return state, "Which day? Reply like *correct 12/12* — or set it: *12/12 = 60678*."
+    return None, None                                    # something else: a new command
+
+
+def _page_on(cur, bid, d):
+    return next((p for p in _pages(cur, bid) if p["bill_date"] == d), None)
+
+
+def _which(cur, bid, d):
+    days = ", ".join(p["bill_date"].strftime("%d/%m") for p in _pages(cur, bid) if p["bill_date"])
+    return f"No bill on {d:%d/%m} in this message. The days are: {days}."
+
+
+def reread(cur, bid, p, d, state):
+    """Read that day's bill photo again (both readers, extra care) and rebuild the whole message."""
+    from .scan import bill_summary, indian, read_bill_total
+    from .util import UserError
+    try:
+        data, mime = _photo(p)
+        old = p["final_total"] if p["final_total"] is not None else p["read_total"]
+        raw = read_bill_total(data, mime, old_total=old)
+    except UserError as e:
+        return state, f"❌ Could not read {d:%d/%m} again: {e}\nSet it yourself: *{d:%d/%m} = 60678*"
+    except Exception:
+        return state, f"❌ Could not read {d:%d/%m} again. Set it yourself: *{d:%d/%m} = 60678*"
+    s = bill_summary(raw)
+    new = Decimal(s["total"])
+    if abs(new - Decimal(old or 0)) <= 1:
+        msg = (f"🔁 Read {d:%d/%m/%Y} again: TOTAL is still {indian(new)}"
+               f"{' and it matches its lines' if s['ok'] else ''}. If it's still wrong, set it: *{d:%d/%m} = 60678*")
+        cur.execute("UPDATE msg_bills SET raw=%s WHERE id=%s", (json.dumps(raw), p["id"]))
+        return state, msg
+    cur.execute("UPDATE msg_bills SET raw=%s, read_total=%s, final_total=NULL, corrected=%s WHERE id=%s",
+                (json.dumps(raw), new, f"read again: {indian(old or 0)} → {indian(new)}"
+                 + ("" if s["ok"] else " (lines add up to " + indian(s["rows_sum"]) + ")"), p["id"]))
+    _log(cur, bid, f"{d:%d/%m} read again {old} → {new}")
+    return finish(cur, bid, f"🔁 {d:%d/%m/%Y} read again: {indian(old or 0)} → *{indian(new)}*. New message above.")
+
+
+def _photo(p):
+    from . import storage
+    from .util import UserError
+    if p["photo_path"]:
+        try:
+            data, ctype, _ = storage.get(p["photo_path"])
+            if data:
+                return data, "image/png" if data[:8] == b"\x89PNG\r\n\x1a\n" else "image/jpeg"
+        except Exception:
+            pass
+    if p["media_id"]:
+        from .wa import download_media
+        return download_media(p["media_id"])
+    raise UserError("the photo is no longer available")

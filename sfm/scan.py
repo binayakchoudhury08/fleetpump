@@ -330,7 +330,7 @@ def _page_score(raw):
     return (c["qty_ok"] + c["amount_ok"]) * 10 - bad + (1 if rows else -50), c["qty_ok"] and c["amount_ok"] and not bad
 
 
-def _race(parts, job, started):
+def _race(parts, job, started, judge=None):
     """Claude and Gemini read the same page AT THE SAME TIME. The first reading whose totals add up is used at
     once; otherwise the better of the two. One slow or failing reader never holds the page up."""
     import concurrent.futures as cf
@@ -346,7 +346,7 @@ def _race(parts, job, started):
                 errors.append(e)
                 continue
             raw["_reader"] = futs[f]
-            score, good = _page_score(raw)
+            score, good = (judge or _page_score)(raw)
             if good:
                 return raw, True
             if best is None or score > best[0]:
@@ -480,7 +480,7 @@ def rupee(d):
 
 def parse_date(v, fallback=None):
     s = str(v or "").strip()
-    m = re.match(r"^(\d{1,2})[./\-](\d{1,2})[./\-](\d{2,4})$", s)
+    m = re.match(r"^(\d{1,2})\s*[./\-:]\s*(\d{1,2})\s*[./\-:]\s*(\d{2,4})$", s)
     if not m:
         return fallback
     dd, mm, yy = int(m.group(1)), int(m.group(2)), int(m.group(3))
@@ -674,26 +674,61 @@ MESSAGE_SCHEMA = {
 }
 
 
-def read_bill_total(image_bytes, mime="image/jpeg"):
-    """Fast reader for Bill Message: one short answer per bill; a second look only if the TOTAL does not match
-    the sum of the amounts on the bill (and there is time left)."""
+def _message_score(raw, old_total=None):
+    s = bill_summary(raw)
+    has_date = bool(page_entry_date(raw))
+    differs = old_total is None or abs(Decimal(s["total"]) - Decimal(old_total)) > 1
+    return (20 if s["ok"] else 0) + (5 if has_date else 0) + (3 if differs else 0), s["ok"] and differs
+
+
+def read_bill_total(image_bytes, mime="image/jpeg", old_total=None):
+    """Bill Message reader. With both keys, Claude and Gemini read the bill side by side and the reading whose
+    TOTAL equals the sum of its amounts wins. old_total = the owner said this total is wrong: read again with
+    extra care and prefer a reading that differs from it and adds up."""
     import time
     started = time.time()
     img = {"inline_data": {"mime_type": mime, "data": base64.b64encode(image_bytes).decode()}}
-    first = _ask([img, {"text": MESSAGE_PROMPT}], "message", started)
-    s1 = bill_summary(first)
-    if s1["ok"] or not first.get("amounts") or time.time() - started > BUDGET - 20:
+    prompt = MESSAGE_PROMPT
+    if old_total is not None:
+        prompt += (f"\nA first reading gave TOTAL {old_total}, and the owner says that is WRONG. Read every number in the "
+                   "Amount column and the TOTAL line again, digit by digit (watch 1/7, 3/8, 5/6, 0/6, 4/9 and the paise). "
+                   "The TOTAL must equal the sum of the amounts.")
+    judge = lambda r: _message_score(r, old_total)
+    if claude_ready() and gemini_ready("message"):
+        first, good = _race([img, {"text": prompt}], "message", started, judge)
+    else:
+        first = _ask([img, {"text": prompt}], "message", started)
+        good = judge(first)[1]
+    if good or not first.get("amounts") or time.time() - started > BUDGET - 20:
         first["_pass"] = 1
         return first
+    s1 = bill_summary(first)
     hint = (f"\nFirst reading: TOTAL {first.get('total_amount')} but the amounts add up to {s1['rows_sum']}. "
             "Look again carefully at the Amount column and the TOTAL line, digit by digit.")
     try:
-        second = _ask([img, {"text": MESSAGE_PROMPT + hint}], "message", started)
+        second = _ask([img, {"text": prompt + hint}], "message", time.time(),
+                      budget=max(12, BUDGET - (time.time() - started) - 2))
     except UserError:
         first["_pass"] = 1
         return first
     second["_pass"] = 2
-    return second if bill_summary(second)["ok"] else first
+    return second if judge(second)[0] > judge(first)[0] else first
+
+
+def page_entry_date(raw):
+    """The date of a bill page = the first date written in the Date COLUMN of the rows (the lower date).
+    The date printed/written at the top of the bill is never used."""
+    for x in raw.get("entry_dates") or []:
+        if x and not is_ditto(x):
+            d = parse_date(x)
+            if d:
+                return d
+    for r in raw.get("rows") or []:
+        if r.get("date") and not is_ditto(r.get("date")):
+            d = parse_date(r["date"])
+            if d:
+                return d
+    return None
 
 
 def bill_amount(v):
@@ -735,9 +770,7 @@ def bill_summary(raw):
         written = [x for x in written if x]
         # the ENTRY date (Date column of the rows) — never the date at the top; several dates → the latest one
         d = max(written) if written else None
-        top = parse_date(raw.get("top_date") or raw.get("bill_date"))
-        if d is None:
-            d = top
+        top = parse_date(raw.get("top_date") or raw.get("bill_date"))   # shown for reference only — never used
         amts, tot, fixed = reconcile_amounts([bill_amount(a) for a in raw.get("amounts") or []], bill_amount(raw.get("total_amount")))
         rows_sum = sum(amts, Decimal(0))
         total = tot if tot is not None else rows_sum

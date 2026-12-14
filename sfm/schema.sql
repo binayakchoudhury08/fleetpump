@@ -721,3 +721,19 @@ WHERE dc.amount <> COALESCE(sl.amt, 0);
 
 -- order of party payments inside one day (Daily Closing → Payments received; drag / swap)
 ALTER TABLE pump.party_txns ADD COLUMN IF NOT EXISTS day_order INTEGER;
+
+-- Bill Message history (WhatsApp + website): dates, order, corrections, photos
+ALTER TABLE pump.msg_batches ADD COLUMN IF NOT EXISTS source TEXT NOT NULL DEFAULT 'web';
+ALTER TABLE pump.msg_batches ADD COLUMN IF NOT EXISTS start_date DATE;
+ALTER TABLE pump.msg_batches ADD COLUMN IF NOT EXISTS end_date DATE;
+ALTER TABLE pump.msg_batches ADD COLUMN IF NOT EXISTS serial BOOLEAN;
+ALTER TABLE pump.msg_batches ADD COLUMN IF NOT EXISTS total NUMERIC(14,2);
+ALTER TABLE pump.msg_batches ADD COLUMN IF NOT EXISTS updated_at TIMESTAMPTZ;
+ALTER TABLE pump.msg_batches ADD COLUMN IF NOT EXISTS log JSONB NOT NULL DEFAULT '[]'::jsonb;
+ALTER TABLE pump.msg_bills ADD COLUMN IF NOT EXISTS page_no INTEGER;
+ALTER TABLE pump.msg_bills ADD COLUMN IF NOT EXISTS bill_date DATE;
+ALTER TABLE pump.msg_bills ADD COLUMN IF NOT EXISTS read_total NUMERIC(14,2);
+ALTER TABLE pump.msg_bills ADD COLUMN IF NOT EXISTS final_total NUMERIC(14,2);
+ALTER TABLE pump.msg_bills ADD COLUMN IF NOT EXISTS corrected TEXT;
+ALTER TABLE pump.msg_bills ADD COLUMN IF NOT EXISTS media_id TEXT;
+ALTER TABLE pump.wa_bill_photos ADD COLUMN IF NOT EXISTS photo_path TEXT NOT NULL DEFAULT '';
