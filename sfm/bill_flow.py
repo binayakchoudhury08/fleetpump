@@ -254,9 +254,13 @@ def _notes(pages):
     for p in pages:
         s = bill_summary(p["raw"] or {})
         lab = p["bill_date"].strftime("%d/%m") if p["bill_date"] else f"page {p['page_no']}"
+        other = (p["raw"] or {}).get("_other")
         if p["corrected"]:
             out.append(f"✏ {lab}: {p['corrected']}")
-        elif not s["ok"]:
+        elif other:
+            out.append(f"⚠ {lab}: Claude and Gemini read it differently ({indian(s['total'])} vs {indian(Decimal(other['total']))}) "
+                       f"— check that bill, then *correct {lab}* or *{lab} = amount*")
+        elif not s["ok"] and (p["raw"] or {}):
             out.append(f"⚠ {lab}: TOTAL {indian(s['total'])} ≠ lines {indian(s['rows_sum'])} — please check")
     return out
 
@@ -264,9 +268,14 @@ def _notes(pages):
 def finish(cur, bid, changed=None):
     text, pages = build(cur, bid)
     notes = _notes(pages)
-    tail = ("\n".join(notes) + "\n\n" if notes else "✅ Every TOTAL matches its lines.\n\n")
+    typed = not any(p["raw"] for p in pages)
+    tail = ("\n".join(notes) + "\n\n" if notes else ("✅ Ready.\n\n" if typed else "✅ Every TOTAL matches its lines.\n\n"))
     if changed:
         tail = changed + "\n" + tail
+    if typed:
+        tail += ("Forward the message above to the transporter.\nTo change a day: *12/12 = 60678*. "
+                 "Two days in the wrong place? *swap 7/12 12/12*. Reply *ok* when it's right.")
+        return {"mode": "billq", "step": "fix", "bid": bid}, {"texts": [text, tail]}
     tail += ("Forward the message above to the transporter.\n"
              "If a day's amount is wrong, reply *correct 12/12* (I read that bill again), "
              "or set it yourself: *12/12 = 60678*. Two days in the wrong place? *swap 7/12 12/12*. "
@@ -342,6 +351,10 @@ def answer(cur, phone, state, low, raw_text):
             return ({"mode": "billq", "step": "page_date", "bid": bid, "page": missing[0]},
                     f"And the date of bill {missing[0]}?")
         return finish(cur, bid)
+    if step == "party":
+        if "\n" in raw_text or not re.fullmatch(r"[a-z][a-z .&'\-]{1,40}", t) or t in YES or t in NO:
+            return None, None                            # not a name: another command
+        return answer_party(cur, state, t, raw_text)
     if step == "fix":
         return fix(cur, bid, t, state)
     return None, None
@@ -487,3 +500,107 @@ def add_late(cur, phone, state, pid):
     if state.get("step") == "serial":
         return head + f".\n\n*Question 1:* Are these {n} bills in serial — one day each, one after another? (yes / no)"
     return head + ".\n\n" + _date_question(cur, bid)
+
+
+# ------------------------------------------------------------------ typed / pasted lines → the full message
+_DATE_TOK = r"(\d{6}|\d{8}|\d{1,2}\s*[./\-]\s*\d{1,2}(?:\s*[./\-]\s*\d{2,4})?)"
+LINE = re.compile(rf"^\s*(?:bill\s*(?:no\.?)?\s*)?{_DATE_TOK}\s*(?:=|:|-|–|→|rs\.?|₹)+\s*₹?\s*([\d,]+)(?:\.\d+)?\s*(?:/-)?\s*$", re.I)
+TOTAL = re.compile(r"^\s*(?:grand\s+)?total\s*(?:=|:|-)?\s*₹?\s*([\d,]+)", re.I)
+
+
+def _tok_date(tok):
+    tok = re.sub(r"\s", "", tok)
+    if re.fullmatch(r"\d{6}", tok):
+        tok = f"{tok[:2]}.{tok[2:4]}.{tok[4:]}"
+    elif re.fullmatch(r"\d{8}", tok):
+        tok = f"{tok[:2]}.{tok[2:4]}.{tok[4:]}"
+    return user_date(tok)
+
+
+def parse_lines(text):
+    """'Bill 071226 = 1,79,588' lines (any order, with or without the name / TOTAL) → (rows, written_total, name)."""
+    rows, total, name = [], None, ""
+    for ln in (text or "").splitlines():
+        s = ln.strip().strip("*_`")
+        if not s or re.fullmatch(r"[-=_. ]+", s) or re.match(r"(?i)bill\s+upto", s):
+            continue
+        m = LINE.match(s)
+        if m:
+            d = _tok_date(m.group(1))
+            if d:
+                rows.append((d, Decimal(m.group(2).replace(",", ""))))
+                continue
+        t = TOTAL.match(s)
+        if t:
+            total = Decimal(t.group(1).replace(",", ""))
+            continue
+        if not rows and not name and len(s) <= 60 and not re.search(r"\d{4,}", s):
+            name = s
+    return rows, total, name
+
+
+def looks_like_lines(text):
+    return len(parse_lines(text)[0]) >= 2
+
+
+def _party_from_history(cur, amounts):
+    """The transporter whose earlier bill photos had these same totals (most matches wins)."""
+    if not amounts:
+        return None
+    cur.execute("""SELECT b.party_id, COUNT(*) AS n FROM msg_bills m JOIN msg_batches b ON b.id=m.batch_id
+                   WHERE b.party_id IS NOT NULL AND COALESCE(m.final_total, m.read_total) = ANY(%s)
+                   GROUP BY b.party_id ORDER BY n DESC LIMIT 1""", ([float(a) for a in amounts],))
+    r = cur.fetchone()
+    if r and r["n"] >= max(1, len(amounts) // 2):
+        cur.execute("SELECT id, name FROM parties WHERE id=%s", (r["party_id"],))
+        return cur.fetchone()
+    return None
+
+
+def from_text(cur, phone, text, user="owner"):
+    """Pasted day lines → saved as a bill message; asks the transporter only if it can't be found."""
+    from .scan import match_party
+    rows, total, name = parse_lines(text)
+    party = None
+    if name:
+        party, _ = match_party(cur, name)
+    if not party:
+        party = _party_from_history(cur, [a for _, a in rows])
+    cur.execute("""INSERT INTO msg_batches (created_by, party_id, source, updated_at) VALUES (%s,%s,'whatsapp',NOW())
+                   RETURNING id""", (f"{user} (WhatsApp, typed)", party["id"] if party else None))
+    bid = cur.fetchone()["id"]
+    for k, (d, a) in enumerate(sorted(rows), 1):
+        cur.execute("""INSERT INTO msg_bills (batch_id, raw, page_no, bill_date, read_total, final_total)
+                       VALUES (%s,'{}'::jsonb,%s,%s,%s,%s)""", (bid, k, d, a, a))
+    _log(cur, bid, f"typed lines: {len(rows)} days" + (f", written TOTAL {total}" if total is not None else ""))
+    if not party:
+        return ({"mode": "billq", "step": "party", "bid": bid, "written": str(total) if total is not None else "", "name": name},
+                f"🧾 {len(rows)} days read. *Which transporter?* (send the name, e.g. *gajalaxmi*)")
+    return _text_finish(cur, bid, total)
+
+
+def _text_finish(cur, bid, written):
+    from .scan import indian
+    st, reply = finish(cur, bid)
+    cur.execute("SELECT total FROM msg_batches WHERE id=%s", (bid,))
+    real = cur.fetchone()["total"]
+    if written not in (None, "") and abs(Decimal(str(written)) - Decimal(real)) > 1:
+        reply["texts"][1] = (f"⚠ Your TOTAL was {indian(Decimal(str(written)))}, but the days add up to *{indian(real)}* — "
+                             "the message uses the correct sum.\n" + reply["texts"][1])
+    return st, reply
+
+
+def answer_party(cur, state, t, raw_text):
+    from .scan import match_party
+    bid = state["bid"]
+    p, _ = match_party(cur, t)
+    if p:
+        cur.execute("UPDATE msg_batches SET party_id=%s WHERE id=%s", (p["id"], bid))
+    else:                                                # not a known transporter: use the name as typed
+        name = raw_text.strip()[:60]
+        cur.execute("SELECT id FROM parties WHERE LOWER(name)=LOWER(%s)", (name,))
+        r = cur.fetchone()
+        if not r:
+            return state, f"No transporter called “{name}”. Send the name as it is in Credit Transport (e.g. *gajalaxmi*)."
+        cur.execute("UPDATE msg_batches SET party_id=%s WHERE id=%s", (r["id"], bid))
+    return _text_finish(cur, bid, state.get("written") or None)

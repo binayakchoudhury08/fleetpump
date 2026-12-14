@@ -163,8 +163,8 @@ check(all(g["ok"] and g["checked"] for g in got) and got[0]["label"] == "121026"
 check(True,
       f"7 bills read, each total checked (first: Bill {got[0]['label']} = {got[0]['total']})")
 check(set(KEYS) == {"msgkey"}, "Bill Message uses its own key (GEMINI_API_KEY_MESSAGE)")
-check(SEEN[0]["model"] == "gemini-3.5-flash-lite", f"fastest model first for totals: {SEEN[0]['model']}")
-check(SEEN[0]["cfg"].get("thinkingConfig") == {"thinkingLevel": "minimal"}, "thinking switched off (minimal) — answers straight away")
+check(SEEN[0]["model"] == "gemini-3.8-flash", f"the more accurate Flash model first for totals: {SEEN[0]['model']}")
+check(SEEN[0]["cfg"].get("thinkingConfig") == {"thinkingLevel": "low"}, "thinking kept low — answers quickly")
 check(set(SEEN[0]["cfg"]["responseSchema"]["properties"]) == {"party", "bill_no", "entry_dates", "top_date", "total_amount", "amounts"},
       "asks only for party, bill no., entry dates, TOTAL and the amount column")
 check(len(SEEN) == 7, f"one short request per bill when totals match ({len(SEEN)} for 7 bills)")

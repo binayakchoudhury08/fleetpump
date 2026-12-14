@@ -51,6 +51,7 @@ SCHEMA = {
 
 
 import threading as _threading
+_BEST_FLAG = _threading.local()
 _TL = _threading.local()            # a reading request can choose which of the two keys to use
 
 
@@ -74,7 +75,7 @@ def gemini_ready(job="scan"):
     return bool(_key(job))
 
 
-MESSAGE_MODELS = ["gemini-3.5-flash-lite", "gemini-3.8-flash", "gemini-3.1-flash-lite", "gemini-2.5-flash-lite", "gemini-2.5-flash"]
+MESSAGE_MODELS = ["gemini-3.8-flash", "gemini-3.5-flash-lite", "gemini-3.1-flash-lite", "gemini-2.5-flash-lite", "gemini-2.5-flash"]
 
 
 CLOSING_FAST = ["gemini-3.5-flash-lite", "gemini-3.8-flash", "gemini-3.1-flash-lite", "gemini-2.5-flash-lite", "gemini-2.5-flash"]
@@ -190,7 +191,10 @@ def reader_ready(job="scan"):
 
 def _claude_models():
     own = [m.strip() for m in os.environ.get("CLAUDE_MODEL", "").split(",") if m.strip()]
-    return own + [m for m in ("claude-sonnet-5-5", "claude-haiku-5-5") if m not in own]
+    base = ("claude-sonnet-5-5", "claude-haiku-5-5")
+    if getattr(_BEST_FLAG, "on", False):                 # a bill the owner says was read wrong: the strongest model first
+        base = ("claude-opus-5-5", "claude-sonnet-5-5", "claude-haiku-5-5")
+    return own + [m for m in base if m not in own]
 
 
 def _json_schema(s):
@@ -361,6 +365,53 @@ def _race(parts, job, started, judge=None):
         if isinstance(e, UserError):
             raise e
     raise UserError("The readers are not answering right now. Press Retry in a minute.")
+
+
+def _both(parts, started, judge, best=False):
+    """Bill totals: Claude AND Gemini read the bill; both answers are compared.
+    Same TOTAL from both → sure. Different → the one whose lines add up wins (Claude if both add up),
+    and the other reading is kept so the owner is told to check that day."""
+    import concurrent.futures as cf
+    import time
+
+    def run(who):
+        _BEST_FLAG.on = best
+        try:
+            return _ask(parts, "message", started, True, None, BUDGET, who)
+        finally:
+            _BEST_FLAG.on = False
+    pool = cf.ThreadPoolExecutor(max_workers=2)
+    futs = {pool.submit(run, who): who for who in ("claude", "gemini")}
+    got, errors = {}, []
+    try:
+        for f in cf.as_completed(futs, timeout=max(5, BUDGET - (time.time() - started))):
+            try:
+                raw = f.result()
+                raw["_reader"] = futs[f]
+                got[futs[f]] = raw
+            except Exception as e:
+                errors.append(e)
+    except cf.TimeoutError:
+        pass
+    finally:
+        pool.shutdown(wait=False, cancel_futures=True)
+    if not got:
+        for e in errors:
+            if isinstance(e, UserError):
+                raise e
+        raise UserError("The readers are not answering right now. Try again in a minute.")
+    if len(got) == 1:
+        raw = next(iter(got.values()))
+        return raw, judge(raw)[1]
+    c, g = got["claude"], got["gemini"]
+    tc, tg = bill_summary(c)["total"], bill_summary(g)["total"]
+    (sc, okc), (sg, okg) = judge(c), judge(g)
+    if abs(Decimal(tc) - Decimal(tg)) <= 1:
+        c["_agree"] = True
+        return c, okc or okg
+    pick, other = (c, g) if (okc or not okg) and sc >= sg else (g, c)
+    pick["_other"] = {"reader": other["_reader"], "total": str(bill_summary(other)["total"])}
+    return pick, judge(pick)[1]
 
 
 def read_page(image_bytes, mime="image/jpeg", job="scan"):
@@ -695,7 +746,7 @@ def read_bill_total(image_bytes, mime="image/jpeg", old_total=None):
                    "The TOTAL must equal the sum of the amounts.")
     judge = lambda r: _message_score(r, old_total)
     if claude_ready() and gemini_ready("message"):
-        first, good = _race([img, {"text": prompt}], "message", started, judge)
+        first, good = _both([img, {"text": prompt}], started, judge, best=old_total is not None)
     else:
         first = _ask([img, {"text": prompt}], "message", started)
         good = judge(first)[1]

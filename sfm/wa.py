@@ -931,6 +931,16 @@ def handle(cur, phone, user, msg):
         save_state(cur, phone, {}, touch=True)            # anything else: the questions are over, the command runs
         state = {}
 
+    # ---- pasted day lines ("Bill 071226 = 1,79,588" …) → the full message with the transporter's name
+    if mtype == "text":
+        from . import bill_flow
+        if bill_flow.looks_like_lines(text):
+            import time as _time
+            new_state, reply = bill_flow.from_text(cur, phone, text, (user.get("username") or "owner"))
+            new_state["at"] = _time.time()
+            save_state(cur, phone, new_state, touch=True)
+            return reply
+
     if low in ("cancel", "stop", "no") and state.get("mode"):
         save_state(cur, phone, {}, touch=True)
         return "Cancelled. Send *menu* for options."
