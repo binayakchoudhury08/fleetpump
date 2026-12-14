@@ -888,7 +888,9 @@ def handle(cur, phone, user, msg):
     # ---- photos for a bill message: saved at once (own transaction), read now if there is time, else at *done*
     if mtype in ("image", "document"):
         media = msg.get("image") or msg.get("document") or {}
-        pending_q = state.get("mode") == "billq" and state.get("step") in ("serial", "dates", "start")
+        import time as _time
+        pending_q = (state.get("mode") == "billq" and state.get("step") in ("serial", "dates", "start")
+                     and _time.time() - float(state.get("at") or 0) < 15 * 60)   # only a question asked minutes ago
         if state.get("mode") != "bill" and not pending_q:
             state = {"mode": "bill", "party": None}
             save_state(cur, phone, state, touch=True)
@@ -902,7 +904,6 @@ def handle(cur, phone, user, msg):
                 c2.execute("SELECT id FROM wa_bill_photos WHERE msg_id=%s", (msg.get("id"),))
                 row = c2.fetchone()
         pid = row["id"]
-        import time as _time
         t0 = getattr(g, "wa_t0", None) if has_request_context() else None
         if t0 is None or _time.time() - t0 < 6:      # the first photo of this request: read it now
             read_bill_photo(cur, pid)
@@ -916,14 +917,19 @@ def handle(cur, phone, user, msg):
 
     # ---- bill message questions (serial? dates?) and corrections after the message
     if mtype == "text" and state.get("mode") == "billq":
-        from . import bill_flow
-        new_state, reply = bill_flow.answer(cur, phone, state, low, text)
-        if reply is not None:
-            save_state(cur, phone, new_state, touch=True)
-            return reply
-        if state.get("step") == "fix":                    # a new command after the message: it is finished
-            save_state(cur, phone, {}, touch=True)
-            state = {}
+        import time as _time
+        stale = _time.time() - float(state.get("at") or 0) > 2 * 3600
+        command = re.match(r"^(bills?|bill message|menu|hi|hello|hey|help|cancel|stop|tally|excel|close|slip|cash|tank|report)\b", low)
+        if not stale and not command:
+            from . import bill_flow
+            new_state, reply = bill_flow.answer(cur, phone, state, low, text)
+            if reply is not None:
+                if new_state.get("mode") == "billq":
+                    new_state["at"] = _time.time()
+                save_state(cur, phone, new_state, touch=True)
+                return reply
+        save_state(cur, phone, {}, touch=True)            # anything else: the questions are over, the command runs
+        state = {}
 
     if low in ("cancel", "stop", "no") and state.get("mode"):
         save_state(cur, phone, {}, touch=True)
@@ -942,6 +948,9 @@ def handle(cur, phone, user, msg):
         read_pending(cur, phone)                    # every photo not read yet is read now, all at the same time
         from . import bill_flow
         new_state, reply = bill_flow.start(cur, phone, state.get("party"), (user.get("username") or "owner"))
+        if new_state:
+            import time as _time
+            new_state["at"] = _time.time()
         save_state(cur, phone, new_state or {}, touch=True)
         return reply
 
@@ -1012,6 +1021,7 @@ def handle(cur, phone, user, msg):
     if cmd in ("1", "tank", "tanks", "stock"):
         return tank_text(cur)
     if cmd in ("2", "bill", "bills"):
+        rest = re.sub(r"^(message|messages|msg|photo|photos|pics?)\b\s*", "", rest or "").strip()
         save_state(cur, phone, {"mode": "bill", "photos": [], "party": rest or None}, touch=True)
         return ("🧾 *Bill message*" + (f" for *{rest}*" if rest else "") +
                 "\nSend the bill photos now (one photo per bill, any number). Then send *done*.")
@@ -1203,15 +1213,27 @@ def read_pending(cur, phone):
     rows = cur.fetchall()
     if not rows:
         return
-    with cf.ThreadPoolExecutor(max_workers=min(8, len(rows))) as pool:
-        futs = {pool.submit(_read_media, r["media_id"]): r["id"] for r in rows}
+    import time as _time
+    started = _time.time()
+    failed = []
+    with cf.ThreadPoolExecutor(max_workers=min(4, len(rows))) as pool:   # 4 at a time: the readers' rate limits
+        futs = {pool.submit(_read_media, r["media_id"]): r for r in rows}
         for f in cf.as_completed(futs):
             try:
                 raw, path = f.result()
                 cur.execute("UPDATE wa_bill_photos SET raw=%s, error=NULL, photo_path=%s WHERE id=%s",
-                            (json.dumps(raw), path, futs[f]))
+                            (json.dumps(raw), path, futs[f]["id"]))
             except Exception as e:
-                cur.execute("UPDATE wa_bill_photos SET error=%s WHERE id=%s", (str(e)[:200], futs[f]))
+                failed.append(futs[f])
+                cur.execute("UPDATE wa_bill_photos SET error=%s WHERE id=%s", (str(e)[:200], futs[f]["id"]))
+    for r in failed:                                     # a reader was busy: one more calm try each, while time allows
+        if _time.time() - started > 30:
+            break
+        try:
+            raw, path = _read_media(r["media_id"])
+            cur.execute("UPDATE wa_bill_photos SET raw=%s, error=NULL, photo_path=%s WHERE id=%s", (json.dumps(raw), path, r["id"]))
+        except Exception as e:
+            cur.execute("UPDATE wa_bill_photos SET error=%s WHERE id=%s", (str(e)[:200], r["id"]))
 
 
 def bill_message_from_photos(cur, phone, want=None):

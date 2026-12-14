@@ -91,7 +91,9 @@ def start(cur, phone, want=None, user="owner"):
         return None, "❌ None of the photos could be read. Retake them flat and sharp, then send *bill* again."
     party = None
     if want or readable:
-        party, _ = match_party(cur, want or next((p["raw"].get("party") for p in readable if p["raw"].get("party")), ""))
+        names = Counter(re.sub(r"\W+", " ", (p["raw"].get("party") or "")).strip().lower() for p in readable)
+        names.pop("", None)
+        party, _ = match_party(cur, want or (names.most_common(1)[0][0] if names else ""))   # the name most bills agree on
     # page order: printed/written bill numbers when every page has a different one, else the order they arrived
     nums = [_n(p["raw"].get("bill_no")) for p in readable]
     by_no = all(nums) and len(set(nums)) == len(nums)
@@ -119,7 +121,8 @@ def start(cur, phone, want=None, user="owner"):
     if n == 1:
         return {"mode": "billq", "step": "dates", "bid": bid}, head + "\n\n" + _date_question(cur, bid)
     return ({"mode": "billq", "step": "serial", "bid": bid},
-            head + f"\n\n*Question 1:* Are these {n} bills in serial — one day each, one after another? (yes / no)")
+            head + f"\n\n*Question 1:* Are these {n} bills in serial — one day each, one after another? (yes / no)"
+            "\n_(wrong transporter? just send its name)_")
 
 
 # ------------------------------------------------------------------ 2. dates
@@ -233,6 +236,16 @@ def answer(cur, phone, state, low, raw_text):
     t = re.sub(r"[^\w/\-.=:,₹ ]", "", low).strip()
     if t in ("cancel", "stop"):
         return {}, "Bill message stopped. It stays in Settings → Bill Messages."
+    if step in ("serial", "dates") and t not in YES and t not in NO and not user_date(t) and len(t) >= 3:
+        from .scan import match_party
+        p, _ = match_party(cur, t)
+        key = re.sub(r"[^a-z0-9]", "", t)
+        if p and (re.sub(r"[^a-z0-9]", "", p["name"].lower()).startswith(key[:3])):   # they corrected the transporter
+            cur.execute("UPDATE msg_batches SET party_id=%s WHERE id=%s", (p["id"], bid))
+            _log(cur, bid, f"transporter set to {p['name']}")
+            q = (f"*Question 1:* Are these {len(_pages(cur, bid))} bills in serial — one day each? (yes / no)"
+                 if step == "serial" else _date_question(cur, bid))
+            return state, f"✅ Transporter: *{p['name']}*.\n\n{q}"
     if step == "serial":
         if t in YES:
             return {"mode": "billq", "step": "dates", "bid": bid}, _date_question(cur, bid)
@@ -271,12 +284,12 @@ def answer(cur, phone, state, low, raw_text):
     if step == "start":
         d = user_date(t)
         if not d:
-            return state, "Send the date like *7/12* or *7 dec*."
+            return None, None
         return _set_start(cur, bid, d)
     if step == "page_date":
         d = user_date(t)
         if not d:
-            return state, "Send the date like *9/12*."
+            return None, None
         cur.execute("UPDATE msg_bills SET bill_date=%s WHERE batch_id=%s AND page_no=%s", (d, bid, state.get("page")))
         missing = [p["page_no"] for p in _pages(cur, bid) if not p["bill_date"]]
         if missing:
