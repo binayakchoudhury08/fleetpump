@@ -879,7 +879,7 @@ input:focus,select:focus,textarea:focus{border-color:var(--brand);box-shadow:0 0
 .btn:hover{background:var(--brand-2)}
 .btn.secondary{background:#fff;color:var(--ink);border:1px solid #D5DCE7;box-shadow:var(--shadow-1)}
 .btn.secondary:hover{background:var(--sunk)}
-.btn.go{background:var(--ok)}.btn.danger{background:var(--bad)}
+.btn.go{background:var(--ok)}.btn.danger{background:var(--bad);color:#fff;border-color:var(--bad)}
 .chip{border-radius:999px}
 
 /* meter-style numbers */

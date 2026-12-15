@@ -26,7 +26,7 @@ def verify():
     mine = (os.environ.get("WA_VERIFY_TOKEN") or "").strip()
     if "hub.mode" not in request.args:
         ok = lambda v: "✅ set" if v else "❌ NOT set — add it in Vercel, then Redeploy"
-        lines = [f"✅ Sai Fuel Mart WhatsApp webhook is live (version {VERSION}).", "",
+        lines = [f"✅ {wa.station()} WhatsApp webhook is live (version {VERSION}).", "",
                  f"WA_VERIFY_TOKEN: {ok(mine)}", f"WA_TOKEN: {ok(os.environ.get('WA_TOKEN'))}",
                  f"WA_PHONE_ID: {ok(os.environ.get('WA_PHONE_ID'))}", f"WA_APP_SECRET: {ok(os.environ.get('WA_APP_SECRET'))}",
                  f"WA_OWNERS: {len(wa.owners())} number(s)" + ("" if wa.owners() else " — ❌ add e.g. 919876543210:boss"),

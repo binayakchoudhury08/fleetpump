@@ -511,7 +511,7 @@ def search():
 @bp.route("/privacy")
 def privacy():
     return render_template("public_page.html", title="Privacy Policy", body=[
-        ("Who we are", "Sai Fuel Mart (fuel station) uses this website and its WhatsApp assistant only for its own staff and owner "
+        ("Who we are", f"{__import__('sfm.views.proofs', fromlist=['x']).settings_station()} (fuel station) uses this website and its WhatsApp assistant only for its own staff and owner "
                        "to manage the station: sales, stock, credit transport, attendance and reports."),
         ("What we collect", "Login names of staff; entries made by staff (sales, slips, stock, attendance with photos); and, on "
                             "WhatsApp, the messages and bill photos that the owner or manager sends to the assistant, with their "

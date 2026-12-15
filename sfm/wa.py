@@ -216,9 +216,22 @@ HELP = {
 
 def menu_reply(more=False):
     if more:
-        return {"list": ("More options:", "Open", MORE_LIST), "fallback": MENU}
-    return {"list": ("👋 *Sai Fuel Mart assistant*\nTap *Open menu*, or just type what you need — e.g. *tank*, "
-                     "*svt pdf yesterday*, *slip svt OD02CL2129 110*.", "Open menu", [MAIN_LIST, ENTRY_LIST]), "fallback": MENU}
+        return {"list": ("More options:", "Open", MORE_LIST), "fallback": menu_text()}
+    return {"list": (f"👋 *{station()} assistant*\nTap *Open menu*, or just type what you need — e.g. *tank*, "
+                     "*svt pdf yesterday*, *slip svt OD02CL2129 110*.", "Open menu", [MAIN_LIST, ENTRY_LIST]), "fallback": menu_text()}
+
+
+def station():
+    """This pump's own name (Settings → Station Info / the licence server)."""
+    try:
+        r = db.one("SELECT value FROM settings WHERE key='station_name'")
+        return (r and r["value"]) or "Fuel Station"
+    except Exception:
+        return "Fuel Station"
+
+
+def menu_text():
+    return MENU.replace("Sai Fuel Mart", station())
 
 
 def download_media(media_id):
@@ -827,7 +840,7 @@ def handle(cur, phone, user, msg):
             return menu_reply(more=True)
         if rid.startswith("help:"):
             key = rid[5:]
-            return MENU if key == "all" else HELP.get(key, MENU)
+            return menu_text() if key == "all" else HELP.get(key, menu_text())
         msg = {"type": "text", "text": {"body": rid}}
         mtype = "text"
     if mtype in ("audio", "voice"):                     # voice note → text, then handled like a typed message
@@ -967,7 +980,7 @@ def handle(cur, phone, user, msg):
     if low.startswith("join "):                 # Twilio Sandbox join message
         save_state(cur, phone, {}, touch=True)
         cur.execute("UPDATE wa_sessions SET joined_at=NOW() WHERE phone=%s", (phone,))
-        return "✅ Connected to the Sai Fuel Mart assistant.\n\n" + MENU
+        return f"✅ Connected to the {station()} assistant.\n\n" + menu_text()
     if (user.get("role") or "") == "owner" and state.get("mode") != "adj":
         from . import wa_tally
         nl = wa_tally.normalize(cur, low, phone)

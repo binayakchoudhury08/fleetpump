@@ -4,7 +4,7 @@
 <div class="pagehead"><p class="muted" style="flex:1;margin:0">Live camera only — stamped with date, time, location and your name.</p><a class="btn secondary small" href="{{ url_for('proofs.index') }}">Register</a></div>
 {% if not mobile %}
 <section class="section"><div class="body stack"><h2>Open this on your phone</h2>
-<p>Proofs must be live photos, so they can only be taken with a phone camera. On the manager’s phone, open the Sai Fuel Mart app (or this website) → <b>Photo proofs → Take proof</b>.</p>
+<p>Proofs must be live photos, so they can only be taken with a phone camera. On the manager’s phone, open the {{ station_name }} app (or this website) → <b>Photo proofs → Take proof</b>.</p>
 <p class="hint">On this computer you can view all proofs and download the PDF from the register.</p></div></section>
 {% elif not configured %}<div class="notice">Photo storage isn’t connected yet. Ask the owner to finish the Supabase Storage setup.</div>
 {% else %}

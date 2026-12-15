@@ -21,7 +21,7 @@ GEMINI_URL = os.environ.get("GEMINI_URL", "https://generativelanguage.googleapis
 # Free-tier Flash models, best first (Google's pricing page, October 2026). GEMINI_MODEL in Vercel overrides.
 DEFAULT_MODELS = ["gemini-3.8-flash", "gemini-3.5-flash-lite", "gemini-3-flash-preview", "gemini-2.5-flash"]
 
-PROMPT = """You are reading a photo of a handwritten credit bill page from an Indian fuel station (Sai Fuel Mart).
+PROMPT = """You are reading a photo of a handwritten credit bill page from an Indian fuel station.
 The printed table has columns: Sl. No. | Date | Credit Bill No. | Particulars | Quantity | Rate | Amount.
 Transcribe it EXACTLY as written. Do not calculate, correct or guess missing values.
 

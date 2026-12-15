@@ -204,7 +204,7 @@ def backup():
             sheets.append((t, cols, data, ()))
         audit(cur, "export", "backup", None, "Downloaded full backup")
     return _deliver_compat(workbook_bytes(sheets), mimetype=XLSX, as_attachment=True,
-                     download_name=f"SaiFuelMart backup {now_ist():%Y-%m-%d %H%M}.xlsx")
+                     download_name=f"{_fname()} backup {now_ist():%Y-%m-%d %H%M}.xlsx")
 
 
 # ====================================================================== v2.1: restored reports
@@ -525,7 +525,7 @@ def business_xlsx():
     wb = Workbook()
     ws = wb.active
     ws.title = "Dashboard"
-    ws["A1"] = f"{st.get('station_name', 'Sai Fuel Mart')} — business summary"; ws["A1"].font = Font(size=16, bold=True)
+    ws["A1"] = f"{st.get('station_name') or 'Fuel Station'} — business summary"; ws["A1"].font = Font(size=16, bold=True)
     ws["A2"] = f"Generated {t:%d %b %Y}"
     ws.append([])
     ws.append(["Total outstanding", float(sum((Decimal(p["balance"]) for p in parties if Decimal(p["balance"]) > 0), _Z))])
@@ -582,7 +582,7 @@ def business_xlsx():
         w = wb.create_sheet(f"data_{name}"[:31])
         write_sheet(w, cols, data, ())
     buf = BytesIO(); wb.save(buf); buf.seek(0)
-    return _deliver_compat(buf, mimetype=XLSX, as_attachment=True, download_name=f"SaiFuelMart business {t:%Y-%m-%d}.xlsx")
+    return _deliver_compat(buf, mimetype=XLSX, as_attachment=True, download_name=f"{_fname()} business {t:%Y-%m-%d}.xlsx")
 
 
 # ------------------------------------------------------------------ Business insights (owner)
@@ -700,3 +700,13 @@ def transporters_monthly_pdf():
     buf = transporter_months_pdf(st, d)
     return send_file(buf, mimetype="application/pdf", as_attachment=True,
                      download_name=f"Transporters_{d['months'][0]}_to_{d['months'][-1]}.pdf")
+
+
+def _fname():
+    """This pump's name, safe for a file name."""
+    import re as _re
+    try:
+        n = db.one("SELECT value FROM settings WHERE key='station_name'")["value"]
+    except Exception:
+        n = ""
+    return _re.sub(r"[^A-Za-z0-9]", "", n or "") or "FuelStation"

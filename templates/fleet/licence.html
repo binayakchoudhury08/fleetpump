@@ -1,0 +1,18 @@
+{% extends "base.html" %}{% from "_macros.html" import hidden with context %}{% block title %}Licence{% endblock %}
+{% block content %}
+<div class="pagehead"><div class="grow"><h1>Licence</h1><p>Software version {{ version }}</p></div></div>
+<section class="section"><div class="body">
+{% if master %}<p>This is the <b>main site</b> — it gives out licences to other pumps (Settings → Fleet).</p>
+{% else %}
+<div class="stats">
+<div><b>{{ (s.status or 'not checked')|capitalize }}</b><span>Status</span></div>
+<div><b>{{ s.valid_until or '—' }}</b><span>Valid until</span></div>
+<div><b>{% if s.ok_at %}{{ ((now.timestamp() - s.ok_at) / 3600)|round(1) }} h ago{% else %}never{% endif %}</b><span>Last confirmed</span></div>
+</div>
+{% if reason %}<div class="flash error">{{ reason }}</div>{% endif %}
+{% if s.error %}<p class="hint">Last try: {{ s.error }}</p>{% endif %}
+<p class="hint">Licence server: {{ server or 'LICENCE_SERVER is not set' }}</p>
+<form method="post" action="{{ url_for('fleet.licence_check') }}">{{ hidden() }}<button class="btn small">Check now</button></form>
+{% if s.features %}<h3>Features</h3><ul>{% for k, v in FEATURES.items() %}<li>{{ v[0] }} — {{ 'on' if s.features.get(k, true) else 'off' }}</li>{% endfor %}</ul>{% endif %}
+{% endif %}</div></section>
+{% endblock %}

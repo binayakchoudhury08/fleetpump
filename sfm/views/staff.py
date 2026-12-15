@@ -152,7 +152,7 @@ def _station():
     try:
         return db.one("SELECT value FROM settings WHERE key='station_name'")["value"]
     except Exception:
-        return "Sai Fuel Mart"
+        return "Fuel Station"
 
 
 @bp.route("/staff/attendance/start", methods=["POST"])

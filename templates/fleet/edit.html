@@ -1,0 +1,49 @@
+{% extends "base.html" %}{% from "_macros.html" import hidden with context %}{% block title %}{{ p.name if p else 'New pump' }} — Fleet{% endblock %}
+{% block content %}
+<div class="pagehead"><div class="grow"><h1>{{ p.name if p else 'Generate a new pump' }}</h1>
+<p>{% if p %}Licence <code>{{ p.licence_key }}</code>{% if p.last_seen %} · last seen {{ p.last_seen.strftime('%d %b %Y %H:%M') }} · {{ p.last_version }}{% else %} · not online yet{% endif %}{% else %}Write the pump's details and press Generate — the software will show this name, not yours.{% endif %}</p></div>
+<div class="btnrow"><a class="btn small secondary" href="{{ url_for('fleet.index') }}">← All pumps</a>{% if p %}<a class="btn small secondary" href="{{ url_for('fleet.kit_txt', pid=p.id) }}">⬇ Setup kit (.txt)</a>{% endif %}</div></div>
+
+<form method="post" action="{{ url_for('fleet.pump', pid=p.id) if p else url_for('fleet.new') }}">{{ hidden() }}
+<section class="section"><header><h2>Pump details</h2><small>shown in the pump's software, bills and PDFs</small></header><div class="body"><div class="fields">
+<div><label>Pump name *</label><input name="name" required value="{{ p.name if p else '' }}" placeholder="e.g. Ram Fuels"></div>
+<div><label>Tagline</label><input name="tagline" value="{{ p.tagline if p else '' }}" placeholder="e.g. IOCL dealer · Cuttack"></div>
+<div><label>Place</label><input name="place" value="{{ p.place if p else '' }}" placeholder="e.g. Cuttack, Odisha"></div>
+<div><label>Address</label><input name="address" value="{{ p.address if p else '' }}"></div>
+<div><label>Pump phone</label><input name="phone" value="{{ p.phone if p else '' }}"></div>
+<div><label>GSTIN</label><input name="gstin" value="{{ p.gstin if p else '' }}" maxlength="15"></div>
+<div><label>Owner's name</label><input name="owner_name" value="{{ p.owner_name if p else '' }}"></div>
+<div><label>Owner's phone</label><input name="owner_phone" value="{{ p.owner_phone if p else '' }}"></div>
+</div></div></section>
+
+<section class="section"><header><h2>Licence & updates</h2></header><div class="body"><div class="fields">
+<div><label>Status</label><select name="status"><option value="active">Active</option><option value="suspended" {{ 'selected' if p and p.status == 'suspended' }}>Suspended (pump is locked)</option></select></div>
+<div><label>Valid until</label><input type="date" name="valid_until" value="{{ (p.valid_until.isoformat() if p.valid_until else '') if p else default_until.isoformat() }}"></div>
+<div><label>Pump's GitHub repository</label><input name="github_repo" value="{{ p.github_repo if p else '' }}" placeholder="owner/repo — add later if not ready"></div>
+<div><label>Message on the lock screen</label><input name="message" value="{{ p.message if p else '' }}" placeholder="e.g. Please pay the yearly fee to restart"></div>
+</div>
+<label style="display:block;margin-top:10px"><input type="checkbox" name="auto_update" value="1" {{ 'checked' if not p or p.auto_update }}> Get every update automatically</label>
+<p class="hint">Suspended or expired (3 days after “valid until”) → the pump's software shows a lock screen. Its data stays safe in its own Supabase.</p></div></section>
+
+<section class="section"><header><h2>Features for this pump</h2></header><div class="body">
+{% for k, v in FEATURES.items() %}<label style="display:block;margin:4px 0"><input type="checkbox" name="f_{{ k }}" value="1"
+ {{ 'checked' if (p and p.features.get(k, true)) or (not p and k not in OFF) }}> {{ v[0] }}</label>{% endfor %}
+<p class="hint">Daily Closing, nozzles, tanks, credit transport, party accounts, lube, attendance, reports and settings are always on.</p></div></section>
+<p class="btnrow"><button class="btn">{{ 'Save' if p else '⚙ Generate' }}</button></p></form>
+
+{% if p %}
+<section class="section"><header><h2>Renew</h2></header><form method="post" action="{{ url_for('fleet.renew', pid=p.id) }}" class="body btnrow">{{ hidden() }}
+<select name="months" style="width:auto"><option value="1">1 month</option><option value="3">3 months</option><option value="6">6 months</option><option value="12" selected>12 months</option></select>
+<button class="btn small secondary">Renew (and activate)</button></form></section>
+
+<section class="section" id="kit"><header><h2>🧰 Setup kit — put {{ p.name }} online</h2><a class="btn small secondary" href="{{ url_for('fleet.kit_txt', pid=p.id) }}">⬇ Download</a></header><div class="body">
+<ol style="line-height:1.8;padding-left:20px;margin-top:0">{% for s in kit.steps %}<li><b>{{ s.title }}</b><ul style="margin:2px 0 8px">{% for l in s.lines %}<li>{{ l }}</li>{% endfor %}</ul></li>{% endfor %}</ol>
+<h3 style="margin:12px 0 6px">Environment variables (Vercel → Settings → Environment Variables)</h3>
+<div class="tablewrap"><table class="mini"><thead><tr><th>Name</th><th>Value</th><th></th></tr></thead><tbody>
+{% for n, v, why in kit.env %}<tr><td><code>{{ n }}</code></td><td><code style="word-break:break-all">{{ v }}</code></td><td><small>{{ why }}</small></td></tr>{% endfor %}</tbody></table></div>
+<p class="hint">Keep SECRET_KEY and SETUP_CODE private — give them only to the pump owner.</p></div></section>
+
+<section class="section"><header><h2>Remove</h2></header><form method="post" action="{{ url_for('fleet.delete', pid=p.id) }}" class="body btnrow" data-confirm="Remove {{ p.name }}? Its licence key stops working and the pump locks.">{{ hidden() }}
+<button class="btn small danger">Remove this pump</button><span class="hint">Its data stays in its own Supabase.</span></form></section>
+{% endif %}
+{% endblock %}

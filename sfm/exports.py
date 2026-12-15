@@ -239,7 +239,7 @@ def _letterhead(st, title, meta_lines, width):
     bt = ParagraphStyle("bt", parent=ss["Normal"], fontName="Helvetica-Bold", fontSize=12.5, leading=16,
                         textColor=colors.white, alignment=2)
     bm = ParagraphStyle("bm", parent=ss["Normal"], fontSize=8.5, leading=12, textColor=colors.white, alignment=2)
-    left = [Paragraph((st.get("station_name") or "SAI FUEL MART").upper(), name)]
+    left = [Paragraph((st.get("station_name") or "FUEL STATION").upper(), name)]
     if st.get("station_address"):
         left.append(Paragraph(st["station_address"], sub))
     bits = [x for x in [st.get("station_gstin") and f"GSTIN: {st['station_gstin']}",
@@ -264,7 +264,7 @@ def _footer_fn(st, label, pagesize):
         canvas.line(20, 30, pagesize[0] - 20, 30)
         canvas.setFont("Helvetica", 7.5)
         canvas.setFillColor(colors.HexColor("#667085"))
-        canvas.drawString(20, 17, f"{st.get('station_name') or 'Sai Fuel Mart'} — {label} — computer generated "
+        canvas.drawString(20, 17, f"{st.get('station_name') or 'Fuel Station'} — {label} — computer generated "
                                   f"{now_ist().strftime('%d-%m-%Y %I:%M %p')}")
         canvas.drawRightString(pagesize[0] - 20, 17, f"Page {doc.page}")
         canvas.restoreState()
@@ -359,7 +359,7 @@ def transport_bill_xlsx(party, rows, start, end, st):
     ws.title = "Bill"
     period = start.strftime("%B %Y") if (monthly and start.day == 1) else (
         start.strftime("%d-%m-%Y") + (" to " + end.strftime("%d-%m-%Y") if monthly else ""))
-    ws.append([st.get("station_name") or "Sai Fuel Mart"]); ws["A1"].font = Font(bold=True, size=14)
+    ws.append([st.get("station_name") or "Fuel Station"]); ws["A1"].font = Font(bold=True, size=14)
     ws.append([f"Credit Transport Bill {bill_number(party, start, end)}"]); ws["A2"].font = Font(bold=True)
     ws.append([f"Transporter: {party['name']}" + (f"   Mobile: {party['mobile']}" if party.get("mobile") else "")])
     ws.append([f"{'Month' if monthly else 'Date'}: {period}"])

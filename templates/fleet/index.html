@@ -1,0 +1,42 @@
+{% extends "base.html" %}{% from "_macros.html" import hidden with context %}{% block title %}Fleet — your pumps{% endblock %}
+{% block content %}
+<div class="pagehead"><div class="grow"><h1>Fleet — pumps using your software</h1>
+<p>Each pump runs on its own Vercel + Supabase with its own name. Every code change you push goes to all pumps with automatic updates. This site: version {{ version }}.</p></div>
+<div class="btnrow"><a class="btn" href="{{ url_for('fleet.new') }}">➕ Generate a new pump</a>
+<form method="post" action="{{ url_for('fleet.push_now') }}" data-confirm="Send the current code to every pump with automatic updates now?">{{ hidden() }}<button class="btn secondary">⬆ Send update to all pumps now</button></form></div></div>
+
+{% set active = pumps|selectattr('status','equalto','active')|list %}
+<div class="stats"><div><b>{{ pumps|length }}</b><span>Pumps</span></div><div><b>{{ active|length }}</b><span>Active</span></div>
+<div><b>{{ pumps|selectattr('status','equalto','suspended')|list|length }}</b><span>Suspended</span></div>
+<div><b>{{ pumps|selectattr('auto_update')|list|length }}</b><span>Get every update</span></div></div>
+
+<section class="section"><header><h2>Pumps</h2></header><div class="body flush tablewrap"><table>
+<thead><tr><th>Pump</th><th>Licence</th><th>Valid until</th><th>Last seen</th><th>Version</th><th>Updates</th><th>Features off</th><th></th></tr></thead><tbody>
+{% for p in pumps %}{% set left = (p.valid_until - today).days if p.valid_until else none %}<tr>
+<td><b>{{ p.name }}</b><br><small>{{ p.place }}{% if p.owner_name %} · {{ p.owner_name }}{% endif %}{% if p.last_url %} · <a href="{{ p.last_url }}" target="_blank" rel="noopener">open</a>{% endif %}</small></td>
+<td>{% if p.status == 'active' %}<span class="badge locked">active</span>{% else %}<span class="badge stop">suspended</span>{% endif %}<br><small><code>{{ p.licence_key }}</code></small></td>
+<td>{% if p.valid_until %}{{ p.valid_until.strftime('%d %b %Y') }}{% if left is not none and left < 0 %} <span class="badge stop">ended</span>{% elif left is not none and left <= 30 %} <span class="badge open">{{ left }} days</span>{% endif %}{% else %}—{% endif %}</td>
+<td>{{ p.last_seen.strftime('%d %b %H:%M') if p.last_seen else 'never' }}{% if p.last_stats and p.last_stats.last_day %}<br><small>last closing {{ p.last_stats.last_day }}</small>{% endif %}</td>
+<td><small>{{ p.last_version or '—' }}</small></td>
+<td>{% if not p.github_repo %}<span class="badge open">no repo yet</span>{% elif p.auto_update %}auto{% else %}<span class="badge">held</span>{% endif %}<br><small>{{ p.github_repo }}</small></td>
+<td><small>{% for k in FEATURES %}{% if p.features.get(k) == false %}{{ FEATURES[k][0].split(' (')[0].split(',')[0] }}<br>{% endif %}{% endfor %}</small></td>
+<td><a class="btn small secondary" href="{{ url_for('fleet.pump', pid=p.id) }}">Open</a></td></tr>
+{% else %}<tr><td colspan="8" class="empty">No pumps yet. Press <b>Generate a new pump</b>.</td></tr>{% endfor %}
+</tbody></table></div></section>
+
+<section class="section"><details class="add" style="border-top:0"><summary>⚙ Features of this site ({{ station_name }})</summary>
+<form method="post" action="{{ url_for('fleet.self_features') }}" class="body">{{ hidden() }}
+<p class="hint" style="margin-top:0">Switch a feature off here to keep it only for client pumps. Client pumps are switched on/off on their own page.</p>
+{% for k, v in FEATURES.items() %}<label style="display:block;margin:4px 0"><input type="checkbox" name="f_{{ k }}" value="1" {{ 'checked' if mine.get(k, true) }}> {{ v[0] }}</label>{% endfor %}
+<button class="btn small" style="margin-top:8px">Save</button></form></details></section>
+
+<section class="section"><details class="add" style="border-top:0"><summary>🔁 How updates reach the pumps (one-time GitHub setup)</summary><div class="body">
+<ol style="line-height:1.9;margin:0;padding-left:20px">
+<li>On GitHub, create a token: Settings → Developer settings → Personal access tokens → <b>Tokens (classic)</b> with scopes <b>repo</b> and <b>workflow</b>, no expiry (or a long one). It works for every pump repository where you are a collaborator.</li>
+<li>In <b>{{ repo }}</b> → Settings → Secrets and variables → Actions, add:
+<br><code>FLEET_PAT</code> = that token
+<br><code>FLEET_API_TOKEN</code> = <code>{{ token }}</code>
+<br>and under <b>Variables</b>: <code>FLEET_MASTER_URL</code> = <code>{{ master_url }}</code></li>
+<li>Done. Every push to <b>main</b> copies the code to each active pump with automatic updates; each pump's Vercel deploys it by itself.</li></ol>
+<p class="hint">Change for every pump: just change the code. Only for some pumps: the new feature is switched on only on their page (and off for this site above). Hold one pump on its current version: untick “Get every update” on its page.</p></div></details></section>
+{% endblock %}

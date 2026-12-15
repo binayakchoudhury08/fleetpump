@@ -65,15 +65,17 @@ def create_app():
     from .views import admin, auth, day, main, messages, parties, lube, proofs, reports, staff, tanks, transport
     from .views import wa as wa_views
     from .views import tally as tally_views
+    from .views import fleet as fleet_views
     for bp in (auth.bp, main.bp, day.bp, parties.bp, lube.bp, tanks.bp, tanks.api, staff.bp, reports.bp,
-               admin.bp, transport.bp, proofs.bp, messages.bp, wa_views.bp, tally_views.bp):
+               admin.bp, transport.bp, proofs.bp, messages.bp, wa_views.bp, tally_views.bp,
+               fleet_views.bp, fleet_views.api):
         app.register_blueprint(bp)
 
     @app.before_request
     def load_user():
         g.user = None
-        if (request.endpoint in ("static", "service_worker", "health")
-                or (request.endpoint or "").startswith(("api.", "api_v1.", "api_wa."))
+        if (request.endpoint in ("static", "service_worker", "health", "manifest")
+                or (request.endpoint or "").startswith(("api.", "api_v1.", "api_wa.", "api_fleet."))
                 or request.path.startswith("/api/v1/") or request.path in ("/api/tank-sync", "/api/cron/daily")):
             return
         uid = session.get("uid")
@@ -108,8 +110,33 @@ def create_app():
             from .grants import close_ended
             close_ended()
         if request.method == "POST" and request.routing_exception is None \
-                and not (request.endpoint or "").startswith(("api.", "api_v1.", "api_wa.")):
+                and not (request.endpoint or "").startswith(("api.", "api_v1.", "api_wa.", "api_fleet.")):
             check_csrf()
+
+    @app.before_request
+    def fleet_gate():
+        """Client pumps: licence check-in (every 6 h) and lock screen; every site: features switched off."""
+        from . import fleet
+        ep = request.endpoint or ""
+        if ep in ("static", "service_worker", "health", "manifest") or ep.startswith(("api_fleet.", "fleet.licence")):
+            return None
+        if not fleet.is_master():
+            try:
+                fleet.check_in()
+            except Exception:
+                log.exception("licence check-in failed")
+            reason = fleet.lock_reason()
+            if reason and not ep.startswith("auth."):
+                if ep.startswith(("api_wa.", "api.", "api_v1.")) or request.path.startswith("/api/"):
+                    return ("", 200) if ep.startswith("api_wa.") else ({"error": "licence"}, 503)
+                return render_template("fleet/locked.html", reason=reason), 503
+        feat = fleet.feature_for_endpoint(ep)
+        if feat and not fleet.feature_on(feat):
+            if ep.startswith("api_wa."):
+                return ("", 200)
+            return render_template("error.html", code=404, title="Not switched on",
+                                   message=f"{fleet.FEATURES[feat][0]} is not switched on for this pump."), 404
+        return None
 
     @app.after_request
     def compress(resp):
@@ -183,7 +210,24 @@ def create_app():
         return {"banner_set": banner_set, "station_place": station_place, "brand_tagline": brand_tagline, "csrf_token": csrf_token, "form_token": new_form_token, "user": g.get("user"),
                 "my_grants": active_grants, "alert_count": alert_count, "now": __import__("sfm.util", fromlist=["now_ist"]).now_ist(),
                 "can": can, "today": today(), "ROLE_LABEL": ROLE_LABEL, "VERSION": VERSION,
-                "station_name": _station_name()}
+                "station_name": _station_name(), "ep_on": _ep_on, "fleet_master": _fleet_master(),
+                "licence_banner": _licence_banner}
+
+    def _ep_on(endpoint):
+        from . import fleet
+        f = fleet.feature_for_endpoint(endpoint)
+        return not f or fleet.feature_on(f)
+
+    def _fleet_master():
+        from . import fleet
+        return fleet.is_master()
+
+    def _licence_banner():
+        from . import fleet
+        try:
+            return fleet.banner()
+        except Exception:
+            return None
 
     _name_cache = {"v": None, "t": 0.0}
 
@@ -195,10 +239,10 @@ def create_app():
             else:
                 try:
                     r = db.one("SELECT value FROM settings WHERE key='station_name'")
-                    g.station_name = r["value"] if r else "Sai Fuel Mart"
+                    g.station_name = r["value"] if r else "Fuel Station"
                     _name_cache.update(v=g.station_name, t=_t.time())
                 except Exception:
-                    g.station_name = "Sai Fuel Mart"
+                    g.station_name = "Fuel Station"
         return g.station_name
 
     from .util import crore, rs
@@ -264,6 +308,17 @@ def create_app():
         resp = send_from_directory(os.path.join(os.path.dirname(app.root_path), "public"), "service-worker.js")
         resp.headers["Cache-Control"] = "no-cache"
         resp.headers["Service-Worker-Allowed"] = "/"
+        return resp
+
+    @app.route("/app.webmanifest")
+    def manifest():                     # the installed app is named after THIS pump
+        import json as _json
+        with open(os.path.join(os.path.dirname(app.root_path), "public", "static", "manifest.json")) as f:
+            m = _json.load(f)
+        name = _station_name()
+        m["name"], m["short_name"] = name, name[:12]
+        resp = app.response_class(_json.dumps(m), mimetype="application/manifest+json")
+        resp.headers["Cache-Control"] = "public, max-age=3600"
         return resp
 
     @app.route("/healthz")

@@ -741,3 +741,31 @@ ALTER TABLE pump.wa_bill_photos ADD COLUMN IF NOT EXISTS photo_path TEXT NOT NUL
 -- a bill photo is saved the moment it arrives (its own transaction) — a slow read can never lose it
 ALTER TABLE pump.wa_bill_photos ADD COLUMN IF NOT EXISTS msg_id TEXT;
 CREATE UNIQUE INDEX IF NOT EXISTS wa_bill_photos_msg ON pump.wa_bill_photos (msg_id) WHERE msg_id IS NOT NULL;
+
+-- Fleet (master site only): the petrol pumps that run this software on their own Vercel + Supabase
+CREATE TABLE IF NOT EXISTS pump.fleet_pumps (
+    id           SERIAL PRIMARY KEY,
+    licence_key  TEXT NOT NULL UNIQUE,
+    name         TEXT NOT NULL,
+    tagline      TEXT NOT NULL DEFAULT '',
+    place        TEXT NOT NULL DEFAULT '',
+    address      TEXT NOT NULL DEFAULT '',
+    phone        TEXT NOT NULL DEFAULT '',
+    gstin        TEXT NOT NULL DEFAULT '',
+    owner_name   TEXT NOT NULL DEFAULT '',
+    owner_phone  TEXT NOT NULL DEFAULT '',
+    github_repo  TEXT NOT NULL DEFAULT '',          -- owner/repo of the pump's own repository (gets every update)
+    auto_update  BOOLEAN NOT NULL DEFAULT TRUE,
+    status       TEXT NOT NULL DEFAULT 'active',    -- active | suspended
+    valid_until  DATE,
+    features     JSONB NOT NULL DEFAULT '{}'::jsonb,
+    message      TEXT NOT NULL DEFAULT '',
+    notes        TEXT NOT NULL DEFAULT '',
+    secret_key   TEXT NOT NULL DEFAULT '',
+    setup_code   TEXT NOT NULL DEFAULT '',
+    last_seen    TIMESTAMPTZ,
+    last_version TEXT NOT NULL DEFAULT '',
+    last_url     TEXT NOT NULL DEFAULT '',
+    last_stats   JSONB NOT NULL DEFAULT '{}'::jsonb,
+    created_at   TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);

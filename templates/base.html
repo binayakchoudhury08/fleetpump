@@ -6,7 +6,7 @@
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <meta name="theme-color" content="#0A1A3F">
 <title>{% block title %}{% endblock %} · {{ station_name }}</title>
-<link rel="manifest" href="/static/manifest.json">
+<link rel="manifest" href="/app.webmanifest">
 <link rel="icon" href="/static/icons/favicon-32.png">
 <link rel="apple-touch-icon" href="/static/icons/apple-touch-icon.png">
 <link rel="preload" href="/static/fonts/Barlow-SemiBold.woff2" as="font" type="font/woff2" crossorigin>
@@ -23,7 +23,7 @@
 <nav class="sheet" aria-label="All sections">
   <label class="grab" for="more" aria-label="Close menu"></label>
   <div class="tiles">
-  {% for e, icon, label, desc, color, perm, match in (M.MODULES + M.EXTRA) if allowed(perm)|trim != '' %}
+  {% for e, icon, label, desc, color, perm, match in (M.MODULES + M.EXTRA) if allowed(perm)|trim != '' and ep_on(e) %}
     <a class="tile" href="{{ url_for(e) }}" style="--mc:var({{ color }})"><span class="modicon"><svg><use href="#i-{{ icon }}"/></svg></span><b>{{ label }}</b></a>
   {% endfor %}
   </div>
@@ -40,10 +40,11 @@
       'admin.settings': [('Station Info', url_for('admin.settings') ~ '#general', 'setup'), ('Fuel Prices', url_for('admin.settings') ~ '#rates', 'setup'),
                          ('Payment Methods', url_for('admin.settings') ~ '#modes', 'setup'), ('Users', url_for('auth.users'), 'users'),
                          ('Permissions', url_for('admin.permissions'), 'owner'), ('Temporary Access', url_for('admin.access'), 'owner'),
-                         ('Automation', url_for('main.automation_settings'), 'owner'), ('Bill Messages', url_for('messages.history'), 'bills'), ('Photos', url_for('admin.settings') ~ '#photo', 'owner'),
+                         ('Automation', url_for('main.automation_settings'), 'owner'), ('Bill Messages', url_for('messages.history'), 'bills'),
+                         ('Fleet (pumps)' if fleet_master else 'Licence', url_for('fleet.index') if fleet_master else url_for('fleet.licence'), 'owner'), ('Photos', url_for('admin.settings') ~ '#photo', 'owner'),
                          ('System', url_for('admin.settings') ~ '#history', 'setup')] } %}
-    {% set SETTINGS_EPS = ('admin.settings','auth.users','admin.permissions','admin.access','main.automation','admin.storage','messages.history') %}
-    {% for e, icon, label, desc, color, perm, match in M.MODULES if allowed(perm)|trim != '' %}
+    {% set SETTINGS_EPS = ('admin.settings','auth.users','admin.permissions','admin.access','main.automation','admin.storage','messages.history','fleet.') %}
+    {% for e, icon, label, desc, color, perm, match in M.MODULES if allowed(perm)|trim != '' and ep_on(e) %}
       {% if e in SUB %}
       {% set here_ = ep.startswith(match) or (e == 'admin.settings' and ep.startswith(SETTINGS_EPS)) %}
       <details class="subnav" {% if here_ %}open{% endif %}>
@@ -56,7 +57,7 @@
     {% endfor %}
     <details class="morenav" {% for e, icon, label, desc, color, perm, match in M.EXTRA %}{% if ep.startswith(match) %}open{% endif %}{% endfor %}>
       <summary class="nav"><span class="ico"><svg><use href="#i-menu"/></svg></span><span class="lbl">Management</span></summary>
-      {% for e, icon, label, desc, color, perm, match in M.EXTRA if allowed(perm)|trim != '' %}
+      {% for e, icon, label, desc, color, perm, match in M.EXTRA if allowed(perm)|trim != '' and ep_on(e) %}
         <a class="nav sub" href="{{ url_for(e) }}" {% if ep.startswith(match) %}aria-current="page"{% endif %}><span class="ico"><svg><use href="#i-{{ icon }}"/></svg></span><span class="lbl">{{ label }}</span></a>
       {% endfor %}
     </details>
@@ -84,6 +85,7 @@
           <form method="post" action="{{ url_for('auth.logout') }}"><input type="hidden" name="_csrf" value="{{ csrf_token() }}"><button>Sign out</button></form></div></details>
     </header>
     <main>
+      {% set lb = licence_banner() if user else none %}{% if lb %}<div class="flash error" role="status">🔑 {{ lb }}</div>{% endif %}
       {% for gr in my_grants() %}<div class="flash info">Temporary access from the owner: you can work on&nbsp;<b>{{ gr.date_from|d }} – {{ gr.date_to|d }}</b>&nbsp;until&nbsp;<b>{{ gr.valid_until.strftime('%d %b %I:%M %p') }}</b>.</div>{% endfor %}
       {% with msgs = get_flashed_messages(with_categories=true) %}{% for cat, m in msgs %}
         <div class="flash {{ cat if cat in ('success','error','info') else 'info' }}" role="status">{{ m }}</div>

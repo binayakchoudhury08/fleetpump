@@ -1,0 +1,38 @@
+# Fleet: every push to main (or "Send update to all pumps now" on the website) copies this code to each client
+# pump's own GitHub repository; each pump's Vercel then deploys it by itself.
+# Runs ONLY in the main repository — in the pumps' copies it does nothing.
+name: fleet-sync
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+concurrency: { group: fleet-sync, cancel-in-progress: false }
+jobs:
+  sync:
+    if: github.repository == 'binayakchoudhury08/sai-fuel-mart'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with: { fetch-depth: 0 }
+      - name: Copy the code to every pump with automatic updates
+        env:
+          FLEET_PAT: ${{ secrets.FLEET_PAT }}
+          FLEET_API_TOKEN: ${{ secrets.FLEET_API_TOKEN }}
+          FLEET_URL: ${{ vars.FLEET_MASTER_URL }}
+        run: |
+          if [ -z "$FLEET_PAT" ] || [ -z "$FLEET_URL" ] || [ -z "$FLEET_API_TOKEN" ]; then
+            echo "Fleet is not set up yet (FLEET_PAT / FLEET_API_TOKEN secrets, FLEET_MASTER_URL variable) — nothing to do."; exit 0
+          fi
+          repos=$(curl -fsS -H "X-Fleet-Token: $FLEET_API_TOKEN" "$FLEET_URL/api/fleet/targets") || { echo "::error::could not get the pump list from $FLEET_URL"; exit 1; }
+          [ -z "$repos" ] && { echo "No pumps to update."; exit 0; }
+          fail=0
+          for r in $repos; do
+            echo "→ $r"
+            if git push --force "https://fleet:${FLEET_PAT}@github.com/${r}.git" HEAD:refs/heads/main 2>&1 | sed "s/${FLEET_PAT}/***/g"; then
+              echo "  ✓ updated"
+            else
+              echo "::warning::$r could not be updated (is $GITHUB_REPOSITORY_OWNER a collaborator with Write access?)"; fail=1
+            fi
+          done
+          exit $fail
