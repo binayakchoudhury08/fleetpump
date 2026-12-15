@@ -18,6 +18,11 @@
     <input type="date" name="from" value="{{ d.isoformat() }}"><span>to</span><input type="date" name="to" value="{{ d.isoformat() }}"><button class="btn small go">Convert to Tally XML</button></form>
 </div>
 <p class="hint" style="padding:0 18px 14px">Adds meters (closing), credit (HSD SALES), lube, expenses (PAYMENT) and payments received (RECEIPT). MS / CNG / digital you adjust below. No row is ever deleted; dates are written like your recent rows.</p>
+<details class="add" style="margin:0 18px 14px"><summary>🗑 Delete {{ d.strftime('%d/%m/%Y') }} from Tally Excel</summary>
+<form method="post" action="{{ url_for('tally.delete_day') }}" class="body btnrow" style="flex-wrap:wrap">{{ hidden() }}<input type="hidden" name="d" value="{{ d.isoformat() }}">
+  <p class="hint" style="width:100%;margin:0">Deletes every row of {{ d.strftime('%d/%m/%Y') }} in all sheets — meters, HSD / MS / CNG, lube, payments and receipts. Daily Closing is not touched. Then press <b>➕ Add {{ d.strftime('%d/%m/%Y') }} from Daily Closing</b> to put the day back fresh. The old workbook stays in Versions.</p>
+  <label><input type="checkbox" name="sure" value="1" required> Yes, delete this day</label>
+  <button class="btn small danger">🗑 Delete {{ d.strftime('%d/%m/%Y') }}</button></form></details>
 <details class="add" style="margin:0 18px 14px"><summary>📅 Move {{ d.strftime('%d/%m/%Y') }} to another date</summary>
 <form method="post" action="{{ url_for('day.move', d=d.isoformat()) }}" class="body btnrow" style="flex-wrap:wrap"
       data-confirm="Move every row of {{ d.strftime('%d/%m/%Y') }} to the chosen date? {{ d.strftime('%d/%m/%Y') }} will be left empty.">{{ hidden() }}<input type="hidden" name="next" value="tally">

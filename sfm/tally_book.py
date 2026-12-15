@@ -583,6 +583,37 @@ class Adder:
                 self.b.put(METER, f"L{rr}", value=_r2(net * Decimal(str(rate))), kind="n")
         self.added.append((METER, r, f"{name} closing {closing}"))
 
+    # ---------- a wrong day → delete it everywhere, then add it again from Daily Closing (owner, 15 Dec)
+    def delete_day(self, d):
+        """Every row of date d in HSD / MS / CNG / LUBE / PAYMENT / RECEIPT is deleted like Excel's Delete Row
+        (later days move up, formulas stay); its METER READING rows are emptied back to unfilled rows.
+        → {sheet: rows deleted}."""
+        from .util import UserError
+        gone = {}
+        for sh in list(SALES.values()) + [LUBE, PAYMENT, RECEIPT]:
+            rows = rows_for(self.v[sh], d)
+            for r in sorted(rows, reverse=True):              # bottom first: the row numbers above stay valid
+                self.delete_row(sh, r)
+            if rows:
+                gone[sh] = len(rows)
+        ws = self.v[METER]
+        mrows = [r for r in range(90, ws.max_row + 1) if read_date(ws.cell(r, 2).value) == d]
+        if mrows:
+            blank = None                                      # an unfilled day block to copy the formulas from
+            for base in range(ws.max_row - 7, 89, -1):
+                if (base - 90) % 8 == 0 and all(ws.cell(r, 2).value in (None, "") for r in range(base, base + 8)):
+                    blank = base
+                    break
+            if blank is None:
+                raise UserError("METER READING has no empty day rows left to copy from. Nothing deleted.")
+            for r in mrows:
+                self._clear_meter_row(r, blank + (r - 90) % 8)
+            gone[METER] = len(mrows)
+        if not gone:
+            raise UserError(f"Tally Excel has nothing on {d:%d/%m/%Y}.")
+        self.added.append((METER, 0, f"deleted {d:%d/%m/%Y}"))
+        return gone
+
     # ---------- a whole day entered on the wrong date → another date (owner, 11 Dec)
     def move_day(self, src, dst):
         """Every row of date src → date dst, in every sheet; src is left empty. dst must be empty and no other date

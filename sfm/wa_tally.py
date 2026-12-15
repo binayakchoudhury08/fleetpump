@@ -379,6 +379,14 @@ def handle(cur, phone, low, text):
         name = re.sub(r"^ledger\s+", "", name, flags=re.I).strip()
         save_state(cur, phone, {"mode": "confirm", "action": "tally_ledger", "name": name}, touch=True)
         return f"📒 Add *{name}* to LEDGER MASTER (exact Tally spelling)?\nReply *YES*."
+    mdd = re.match(r"^(?:delete|remove|clear)\s+(?:the\s+)?(?:whole\s+|full\s+)?(?:day|date)\s+(.+)$", rest)
+    if mdd:
+        d = _when(mdd.group(1))
+        if not d:
+            return "Write the date, e.g. *excel delete day 2/11*."
+        save_state(cur, phone, {"mode": "confirm", "action": "tally_delete_day", "d": d.isoformat()}, touch=True)
+        return (f"🗑 Delete *{d:%d/%m/%Y}* from Tally Excel — every sheet (meters, HSD/MS/CNG, lube, payments, receipts)?\n"
+                "Daily Closing is not touched; afterwards send *excel add " + f"{d:%d/%m}" + "* to put it back fresh.\nReply *YES*.")
     mi = re.match(r"^add\s+(?:lube\s+)?item\s+(.+)$", rest)
     if mi:
         name = re.sub(r"(?i)^.*?\badd\s+(?:lube\s+)?item\s+", "", text.strip()).strip()
@@ -540,7 +548,7 @@ def handle(cur, phone, low, text):
         return {"image": table_png(d, view, chk, counted_cash(cur, d)),
                 "caption": f"Workbook {d:%d/%m/%Y} — change: excel hsd {d:%d/%m} phone pe 62084 · check: daily check {d:%d/%m}"}
     return ("📗 *Tally workbook*\n• *excel 1/11* — table photo of the date\n• *excel add 2/11* — add the day from Daily Closing\n"
-            "• *excel adjust 1/11* — tap sheet → tap name → type amount\n• *excel delete hsd 1/11 paytm* — delete an entry\n• *excel rename hsd 1/11 paytm to phone pe* · *excel meter 2/11 petrol du1 691091.33*\n• *excel hsd 1/11 phone pe 62084* (ms / cng / payment / receipt)\n• *daily check 1/11* · *cash 1/11*\n• *xml 1/11 to 3/11* · *excel undo*")
+            "• *excel adjust 1/11* — tap sheet → tap name → type amount\n• *excel delete hsd 1/11 paytm* — delete an entry\n• *excel rename hsd 1/11 paytm to phone pe* · *excel meter 2/11 petrol du1 691091.33*\n• *excel hsd 1/11 phone pe 62084* (ms / cng / payment / receipt)\n• *daily check 1/11* · *cash 1/11*\n• *excel delete day 2/11* — remove a wrong day, then *excel add 2/11* again\n• *xml 1/11 to 3/11* · *excel undo*")
 
 
 def run(cur, st):
@@ -548,7 +556,7 @@ def run(cur, st):
     from .security import audit, current_user
     from .tally_site import add_day, save_version, set_amount
     a = st.get("action")
-    if a not in ("tally_add", "tally_set", "tally_undo", "tally_edit", "tally_change_all", "tally_rates", "tally_testing", "tally_delete", "tally_ledger", "tally_item"):
+    if a not in ("tally_add", "tally_set", "tally_undo", "tally_edit", "tally_change_all", "tally_rates", "tally_testing", "tally_delete", "tally_ledger", "tally_item", "tally_delete_day"):
         return None
     who = current_user()["username"]
     try:
@@ -568,6 +576,15 @@ def run(cur, st):
             save_version(cur, new, f"LEDGER MASTER: added “{st['name']}” (row {row})", who)
             audit(cur, "create", "tally_book", None, f"LEDGER MASTER: added “{st['name']}” (WhatsApp)")
             return f"✅ “{st['name']}” added to LEDGER MASTER. Create the same ledger in Tally too."
+        if a == "tally_delete_day":
+            from datetime import date as _d
+            from .tally_site import delete_day
+            d = _d.fromisoformat(st["d"])
+            new, gone = delete_day(_book(cur), d)
+            what = f"Deleted {d:%d/%m/%Y} from Tally Excel — " + ", ".join(f"{sh} {n}" for sh, n in gone.items())
+            save_version(cur, new, what + " (WhatsApp)", who)
+            audit(cur, "delete", "tally_book", None, what, business_date=d)
+            return f"✅ {what}.\nNow send *excel add {d:%d/%m}* to add it again from Daily Closing. (*excel undo* brings it back.)"
         if a == "tally_item":
             from .tally_site import add_item
             new, row = add_item(_book(cur), st["name"], "Pcs", st.get("gst") or 18)

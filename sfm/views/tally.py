@@ -251,6 +251,25 @@ def delete():
     return redirect(url_for("tally.index", d=d.isoformat()) + "#" + sheet.replace(" ", "-"))
 
 
+@bp.route("/tally/delete-day", methods=["POST"])
+@login_required("owner")
+def delete_day():
+    """Delete one whole date from Tally Excel (every sheet). Versions keep the old workbook."""
+    from ..tally_site import delete_day as _del, save_version
+    d = parse_date(request.form.get("d"), "Date")
+    if request.form.get("sure") != "1":
+        raise UserError("Tick “Yes, delete this day” first.")
+    with db.tx() as cur:
+        claim_form_token(cur)
+        data, _ = _book(cur)
+        new, gone = _del(data, d)
+        what = f"Deleted {d:%d/%m/%Y} from Tally Excel — " + ", ".join(f"{sh} {n}" for sh, n in gone.items())
+        save_version(cur, new, what, current_user()["username"])
+        audit(cur, "delete", "tally_book", None, what, business_date=d)
+    flash(what + ". Now press “Add from Daily Closing” to put it back fresh. (Versions can undo this.)", "success")
+    return redirect(url_for("tally.index", d=d.isoformat()))
+
+
 @bp.route("/tally/ledger", methods=["POST"])
 @login_required("owner")
 def ledger_add():

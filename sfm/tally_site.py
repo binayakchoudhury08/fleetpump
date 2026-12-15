@@ -466,3 +466,10 @@ def add_item(data, name, unit="Pcs", gst=18):
         a.b.put("ITEM MASTER", f"{col}{row}", value=val, kind=kind, formula_keep=False,
                 style=a.b.style_of("ITEM MASTER", f"{col}{last}"))
     return a.b.save(), row
+
+
+def delete_day(data, d):
+    """Remove a whole day from the workbook (all sheets) so it can be added again from Daily Closing."""
+    a = Adder(data)
+    gone = a.delete_day(d)
+    return a.save(), gone
