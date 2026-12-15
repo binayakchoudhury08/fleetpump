@@ -871,7 +871,7 @@ def handle(cur, phone, user, msg):
         if state.get("mode") == "tally_ledger_party" and not re.match(r"^(tally|check|menu|stop|cancel)\b", low):
             low = "tally ledger " + low + " this month pdf"
         alias = re.fullmatch(r"(.+?)\s+ledger(?:\s+((?:till|until)\s+.+?))?(?:\s+pdf)?", low)
-        if alias and not low.startswith("tally "):
+        if alias and not low.startswith(("tally ", "excel ", "add ")):
             low = f"tally ledger {alias[1]} {alias[2] or 'this month'} pdf"
     # Explicit remote-Tally commands must precede workbook normalization,
     # transporter-document shortcuts, and stale local confirmation sessions.

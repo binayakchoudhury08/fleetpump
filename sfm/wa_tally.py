@@ -379,6 +379,15 @@ def handle(cur, phone, low, text):
         name = re.sub(r"^ledger\s+", "", name, flags=re.I).strip()
         save_state(cur, phone, {"mode": "confirm", "action": "tally_ledger", "name": name}, touch=True)
         return f"📒 Add *{name}* to LEDGER MASTER (exact Tally spelling)?\nReply *YES*."
+    mi = re.match(r"^add\s+(?:lube\s+)?item\s+(.+)$", rest)
+    if mi:
+        name = re.sub(r"(?i)^.*?\badd\s+(?:lube\s+)?item\s+", "", text.strip()).strip()
+        gm = re.search(r"\s+(?:gst\s*(\d{1,2}(?:\.\d+)?)\s*%?|(\d{1,2}(?:\.\d+)?)\s*%)$", name, re.I)
+        gst = "18"
+        if gm:                                   # "… gst 12" or "… 12%"
+            gst, name = gm.group(1) or gm.group(2), name[:gm.start()].strip()
+        save_state(cur, phone, {"mode": "confirm", "action": "tally_item", "name": name, "gst": gst}, touch=True)
+        return f"🛢 Add *{name}* to ITEM MASTER (unit Pcs, GST {gst}%, exact Tally spelling)?\nReply *YES*."
     md = re.match(rf"^(?:delete|remove)\s+{SHEET_RX}(?:\s+sales?)?\s+(\S+)\s+(.+)$", rest)
     if md:
         sheet, d = SHEET_WORDS[md.group(1)], _when(md.group(2))
@@ -539,7 +548,7 @@ def run(cur, st):
     from .security import audit, current_user
     from .tally_site import add_day, save_version, set_amount
     a = st.get("action")
-    if a not in ("tally_add", "tally_set", "tally_undo", "tally_edit", "tally_change_all", "tally_rates", "tally_testing", "tally_delete", "tally_ledger"):
+    if a not in ("tally_add", "tally_set", "tally_undo", "tally_edit", "tally_change_all", "tally_rates", "tally_testing", "tally_delete", "tally_ledger", "tally_item"):
         return None
     who = current_user()["username"]
     try:
@@ -559,6 +568,12 @@ def run(cur, st):
             save_version(cur, new, f"LEDGER MASTER: added “{st['name']}” (row {row})", who)
             audit(cur, "create", "tally_book", None, f"LEDGER MASTER: added “{st['name']}” (WhatsApp)")
             return f"✅ “{st['name']}” added to LEDGER MASTER. Create the same ledger in Tally too."
+        if a == "tally_item":
+            from .tally_site import add_item
+            new, row = add_item(_book(cur), st["name"], "Pcs", st.get("gst") or 18)
+            save_version(cur, new, f"ITEM MASTER: added “{st['name']}” (row {row})", who)
+            audit(cur, "create", "tally_book", None, f"ITEM MASTER: added “{st['name']}” (WhatsApp)")
+            return f"✅ “{st['name']}” added to ITEM MASTER. Create the same stock item in Tally too."
         if a == "tally_delete":
             from .tally_site import daily_check, day_view, delete_entry
             new, d = delete_entry(_book(cur), st["sheet"], st["row"])

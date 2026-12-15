@@ -431,3 +431,38 @@ def add_ledger(data, name):
     last = max(r for r in range(1, ws.max_row + 1) if ws.cell(r, 1).value)
     a.b.put("LEDGER MASTER", f"A{last + 1}", value=name, kind="s", formula_keep=False, style=a.b.style_of("LEDGER MASTER", f"A{last}"))
     return a.b.save(), last + 1
+
+
+def item_rows(data):
+    """ITEM MASTER lube items: (name, unit, GST %) from columns A–C."""
+    from .tally_book import Adder
+    ws = Adder(data).v["ITEM MASTER"]
+    return [(ws.cell(r, 1).value, ws.cell(r, 2).value or "", ws.cell(r, 3).value)
+            for r in range(2, ws.max_row + 1) if ws.cell(r, 1).value]
+
+
+def add_item(data, name, unit="Pcs", gst=18):
+    """Add a lube item to ITEM MASTER (columns A–C, next free row, styled like the row above). Exact Tally spelling."""
+    from .tally_book import Adder
+    name = re.sub(r"\s+", " ", (name or "").strip())
+    unit = re.sub(r"\s+", " ", (unit or "Pcs").strip())[:10] or "Pcs"
+    try:
+        gst = Decimal(str(gst if gst not in (None, "") else 18))
+    except Exception:
+        raise UserError("GST % must be a number, e.g. 18.")
+    if not name or len(name) > 100:
+        raise UserError("Write the item name exactly as in Tally.")
+    if gst < 0 or gst > 40:
+        raise UserError("GST % must be between 0 and 40.")
+    a = Adder(data)
+    ws = a.v["ITEM MASTER"]
+    existing = [ws.cell(r, 1).value for r in range(2, ws.max_row + 1) if ws.cell(r, 1).value]
+    same = [x for x in existing if norm(x) == norm(name)]
+    if same:
+        raise UserError(f"“{same[0]}” is already in ITEM MASTER.")
+    last = max(r for r in range(1, ws.max_row + 1) if ws.cell(r, 1).value)
+    row = last + 1
+    for col, val, kind in (("A", name, "s"), ("B", unit, "s"), ("C", gst, "n")):
+        a.b.put("ITEM MASTER", f"{col}{row}", value=val, kind=kind, formula_keep=False,
+                style=a.b.style_of("ITEM MASTER", f"{col}{last}"))
+    return a.b.save(), row

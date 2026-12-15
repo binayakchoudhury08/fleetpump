@@ -81,6 +81,16 @@
 <input name="name" list="ledgers" placeholder="Ledger name exactly as in Tally — type to check if it exists" required style="min-width:280px;flex:1">
 <button class="btn small">➕ Add to LEDGER MASTER</button></form>
 <p class="hint" style="padding:0 18px 12px">Also create the same ledger in Tally, or the import will refuse it.</p></section>
+<section class="section" id="item-master"><header><h2>🛢 Item master (lube)</h2><small>{{ item_rows|length }} items — names your converter accepts in LUBE SALES</small></header>
+<form method="post" action="{{ url_for('tally.item_add') }}" class="body btnrow" style="flex-wrap:wrap">{{ hidden() }}<input type="hidden" name="d" value="{{ d.isoformat() }}">
+<input name="name" list="items" placeholder="Item name exactly as in Tally — type to check if it exists" required style="min-width:260px;flex:1">
+<label>Unit <select name="unit" style="width:auto">{% for u in ['Pcs','Ltr','Kgs','Nos','Box'] %}<option>{{ u }}</option>{% endfor %}</select></label>
+<label>GST % <input name="gst" value="18" inputmode="decimal" style="max-width:70px"></label>
+<button class="btn small">➕ Add to ITEM MASTER</button></form>
+<details style="padding:0 18px 12px"><summary class="hint">See all {{ item_rows|length }} items</summary>
+<div class="tablewrap"><table class="mini"><thead><tr><th>Item</th><th>Unit</th><th class="num">GST %</th></tr></thead><tbody>
+{% for it in item_rows %}<tr><td>{{ it[0] }}</td><td>{{ it[1] }}</td><td class="num">{{ it[2] if it[2] is not none else '' }}</td></tr>{% endfor %}</tbody></table></div></details>
+<p class="hint" style="padding:0 18px 12px">Also create the same stock item in Tally (same name, unit and GST), or the import will refuse it.</p></section>
 <section class="section"><header><h2>Meter testing</h2><small>used when a day is added</small></header>
 <form method="post" action="{{ url_for('tally.testing_mode_set') }}" class="body btnrow" style="flex-wrap:wrap">{{ hidden() }}<input type="hidden" name="d" value="{{ d.isoformat() }}">
 <label><input type="radio" name="mode" value="standard" {{ 'checked' if tmode != 'closing' }}> Standard 5 L per nozzle (CNG 0)</label>

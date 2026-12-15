@@ -35,7 +35,7 @@ def index():
         versions = cur.fetchall()
         names = name_map(cur)
     view = check = None
-    missing, choices = [], {}
+    missing, choices, item_rows = [], {}, []
     if data:
         from ..tally_book import Adder
         from ..tally_site import day_rows, masters, suggest
@@ -48,13 +48,17 @@ def index():
             led, items, meters = masters(ad)
             choices = {"party": led, "mode": led, "expense": led, "item": items, "meter": meters}
             missing = [(k, s_, suggest(s_, choices[k])) for k, s_ in miss]
+            v = ad.v["ITEM MASTER"]
+            item_rows = [(v.cell(r, 1).value, v.cell(r, 2).value or "", v.cell(r, 3).value)
+                         for r in range(2, v.max_row + 1) if v.cell(r, 1).value]
         except Exception as e:                       # a damaged upload must not break the page
             flash(f"Could not read the workbook: {e}", "error")
     from ..tally_site import testing_mode as _tm
     with db.tx() as cur:
         tmode = _tm(cur)
     return render_template("tally/index.html", d=d, prev=d - timedelta(days=1), meta=meta, versions=versions, view=view, check=check, tmode=tmode,
-                           names=names, kinds=KINDS, sheets=SHEETS, meter=METER, missing=missing, choices=choices)
+                           names=names, kinds=KINDS, sheets=SHEETS, meter=METER, missing=missing, choices=choices,
+                           item_rows=item_rows)
 
 
 @bp.route("/tally/upload", methods=["POST"])
@@ -260,6 +264,21 @@ def ledger_add():
         audit(cur, "create", "tally_book", None, f"LEDGER MASTER: added “{name}”")
     flash(f"“{name}” added to LEDGER MASTER. Make sure the same ledger exists in Tally too.", "success")
     return redirect(url_for("tally.index", d=request.form.get("d") or None) + "#ledger-master")
+
+
+@bp.route("/tally/item", methods=["POST"])
+@login_required("owner")
+def item_add():
+    from ..tally_site import add_item, save_version
+    name = (request.form.get("name") or "").strip()
+    with db.tx() as cur:
+        claim_form_token(cur)
+        data, _ = _book(cur)
+        new, row = add_item(data, name, request.form.get("unit") or "Pcs", request.form.get("gst") or 18)
+        save_version(cur, new, f"ITEM MASTER: added “{name}” (row {row})", current_user()["username"])
+        audit(cur, "create", "tally_book", None, f"ITEM MASTER: added “{name}”")
+    flash(f"“{name}” added to ITEM MASTER. Make sure the same stock item exists in Tally too.", "success")
+    return redirect(url_for("tally.index", d=request.form.get("d") or None) + "#item-master")
 
 
 @bp.route("/tally/testing-mode", methods=["POST"])
