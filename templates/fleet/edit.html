@@ -23,6 +23,7 @@
 <div><label>Message on the lock screen</label><input name="message" value="{{ p.message if p else '' }}" placeholder="e.g. Please pay the yearly fee to restart"></div>
 </div>
 <label style="display:block;margin-top:10px"><input type="checkbox" name="auto_update" value="1" {{ 'checked' if not p or p.auto_update }}> Get every update automatically</label>
+<label style="display:block;margin-top:6px"><input type="checkbox" name="existing" value="1" {{ 'checked' if p and p.existing }}> This pump is already running (e.g. Sai Fuel Mart) — it only joins the fleet, keeps its own database and data</label>
 <p class="hint">Suspended or expired (3 days after “valid until”) → the pump's software shows a lock screen. Its data stays safe in its own Supabase.</p></div></section>
 
 <section class="section"><header><h2>Features for this pump</h2></header><div class="body">
@@ -41,7 +42,7 @@
 <h3 style="margin:12px 0 6px">Environment variables (Vercel → Settings → Environment Variables)</h3>
 <div class="tablewrap"><table class="mini"><thead><tr><th>Name</th><th>Value</th><th></th></tr></thead><tbody>
 {% for n, v, why in kit.env %}<tr><td><code>{{ n }}</code></td><td><code style="word-break:break-all">{{ v }}</code></td><td><small>{{ why }}</small></td></tr>{% endfor %}</tbody></table></div>
-<p class="hint">Keep SECRET_KEY and SETUP_CODE private — give them only to the pump owner.</p></div></section>
+{% if not p.existing %}<p class="hint">Keep SECRET_KEY and SETUP_CODE private — give them only to the pump owner.</p>{% endif %}</div></section>
 
 <section class="section"><header><h2>Remove</h2></header><form method="post" action="{{ url_for('fleet.delete', pid=p.id) }}" class="body btnrow" data-confirm="Remove {{ p.name }}? Its licence key stops working and the pump locks.">{{ hidden() }}
 <button class="btn small danger">Remove this pump</button><span class="hint">Its data stays in its own Supabase.</span></form></section>

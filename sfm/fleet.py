@@ -39,6 +39,14 @@ def is_master():
     return not os.environ.get("LICENCE_KEY")
 
 
+def is_console():
+    """FleetPump console: the site that only manages pumps (FLEET_CONSOLE=1) — no pump of its own."""
+    return (os.environ.get("FLEET_CONSOLE") or "").strip().lower() in ("1", "true", "yes", "on")
+
+
+CONSOLE_OK = ("fleet.", "api_fleet.", "auth.", "static", "service_worker", "health", "manifest")
+
+
 def server():
     return (os.environ.get("LICENCE_SERVER") or "").rstrip("/")
 

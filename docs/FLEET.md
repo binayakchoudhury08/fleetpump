@@ -1,31 +1,39 @@
-# Selling the software to other petrol pumps (Fleet)
+# FleetPump — one console for every petrol pump
 
-One codebase, many pumps. Sai Fuel Mart's own site is the **main site**: it gives out licences and
-sends every code update to the other pumps. Each other pump has **its own** GitHub repository, Vercel
-and Supabase — its data never touches yours.
+**FleetPump** (repository `binayakchoudhury08/fleetpump`, Vercel project `fleetpump`) is the console: it holds the
+code and the list of pumps — licences, names, features, updates — in **its own** Supabase. It runs no pump itself.
 
-## One-time setup (you)
-1. GitHub → Settings → Developer settings → Personal access tokens → **Tokens (classic)** →
-   scopes **repo** + **workflow**.
-2. This repository → Settings → Secrets and variables → Actions:
-   - secret `FLEET_PAT` = that token
-   - secret `FLEET_API_TOKEN` = the token shown on **Settings → Fleet (pumps) → How updates reach the pumps**
-   - variable `FLEET_MASTER_URL` = your site's address (e.g. `https://sai-fuel-mart.vercel.app`)
+Every pump — **Sai Fuel Mart too** — is a client: its own GitHub repository, its own Vercel, its own Supabase.
+Sai Fuel Mart keeps its database, logins and data exactly as they are.
 
-## A new pump
-1. Settings → Fleet (pumps) → **Generate a new pump**: name, tagline, place, owner, features, valid until.
-2. Open its **Setup kit** and give it to the pump owner (or do it with them):
-   GitHub repo (you as collaborator, Write) → write the repo on the pump's page → **Send update to all pumps now**
-   → Supabase → Vercel (import the repo, add the 5 variables) → first login with the setup code.
-3. The pump's site shows its own name; it checks its licence every 6 hours.
+## 1. Put the FleetPump console online (once)
+1. Supabase → New project `fleetpump` (Mumbai) → Connect → Session pooler URI → this is `DATABASE_URL`.
+2. Vercel → Add New → Project → import `binayakchoudhury08/fleetpump` → name it **fleetpump** → Environment Variables:
+   | Name | Value |
+   |---|---|
+   | `FLEET_CONSOLE` | `1` |
+   | `DATABASE_URL` | from step 1 |
+   | `SECRET_KEY` | any long random text |
+   | `SETUP_CODE` | a code you choose, for your first login |
+   | `FLEET_SYNC_TOKEN` | any long random text (also used in step 3) |
+   | `GITHUB_TOKEN` | a GitHub token (classic, scopes **repo** + **workflow**) — for “Send update now” |
+   | `GITHUB_REPO` | `binayakchoudhury08/fleetpump` |
+   Deploy → open it → setup code → create your login.
+3. GitHub → `fleetpump` → Settings → Secrets and variables → Actions:
+   secrets `FLEET_PAT` (the same token) and `FLEET_API_TOKEN` (= `FLEET_SYNC_TOKEN`), variable `FLEET_MASTER_URL`
+   (the console's address, e.g. `https://fleetpump.vercel.app`).
+
+## 2. Add Sai Fuel Mart as a client (keeps its data)
+1. Console → Generate a pump → name *Sai Fuel Mart*, repository `binayakchoudhury08/sai-fuel-mart`, all features on,
+   tick **This pump is already running** → Generate.
+2. Sai Fuel Mart's Vercel → Environment Variables → add `LICENCE_KEY` and `LICENCE_SERVER` from its kit → Redeploy.
+
+## 3. New pumps
+Console → Generate a pump → give the owner the setup kit (their GitHub repo with you as collaborator, their
+Supabase, their Vercel with 5 variables).
 
 ## Changes
-- **For every pump**: change the code as usual — every push to `main` goes to all pumps with automatic updates.
-- **Only for some pumps / not for Sai Fuel Mart**: put the change behind a feature key in `sfm/fleet.py`
-  (`FEATURES`), then switch it on per pump (its page) or off for this site (Fleet → Features of this site).
-- **Hold one pump** on its current version: untick *Get every update automatically* on its page.
-
-## Licence
-- Suspend, renew or set *valid until* on the pump's page. Suspended, or 3 days past *valid until* → lock screen.
-- A pump that cannot reach the main site keeps working for 10 days, then locks until it can.
-- The data always stays in the pump's own Supabase.
+- Code is changed in `fleetpump`; every push goes to every pump with automatic updates (Sai Fuel Mart included),
+  or press **Send update to all pumps now** in the console.
+- Only for some pumps: a feature switch on each pump's page. Hold a pump: untick *Get every update*.
+- Licence: suspend / renew / valid-until per pump; lock screen 3 days after expiry; 10 days offline grace.

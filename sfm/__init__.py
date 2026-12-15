@@ -118,6 +118,12 @@ def create_app():
         """Client pumps: licence check-in (every 6 h) and lock screen; every site: features switched off."""
         from . import fleet
         ep = request.endpoint or ""
+        if fleet.is_console():                              # FleetPump console: only Fleet, logins and users
+            if ep and not ep.startswith(fleet.CONSOLE_OK):
+                if request.method == "GET" and not request.path.startswith("/api/"):
+                    return redirect(url_for("fleet.index"))
+                return ({"error": "not on the FleetPump console"}, 404)
+            return None
         if ep in ("static", "service_worker", "health", "manifest") or ep.startswith(("api_fleet.", "fleet.licence")):
             return None
         if not fleet.is_master():
@@ -210,13 +216,17 @@ def create_app():
         return {"banner_set": banner_set, "station_place": station_place, "brand_tagline": brand_tagline, "csrf_token": csrf_token, "form_token": new_form_token, "user": g.get("user"),
                 "my_grants": active_grants, "alert_count": alert_count, "now": __import__("sfm.util", fromlist=["now_ist"]).now_ist(),
                 "can": can, "today": today(), "ROLE_LABEL": ROLE_LABEL, "VERSION": VERSION,
-                "station_name": _station_name(), "ep_on": _ep_on, "fleet_master": _fleet_master(),
+                "station_name": _station_name(), "ep_on": _ep_on, "fleet_master": _fleet_master(), "fleet_console": _fleet_console(),
                 "licence_banner": _licence_banner}
 
     def _ep_on(endpoint):
         from . import fleet
         f = fleet.feature_for_endpoint(endpoint)
         return not f or fleet.feature_on(f)
+
+    def _fleet_console():
+        from . import fleet
+        return fleet.is_console()
 
     def _fleet_master():
         from . import fleet
@@ -232,6 +242,9 @@ def create_app():
     _name_cache = {"v": None, "t": 0.0}
 
     def _station_name():
+        from . import fleet as _fl
+        if _fl.is_console():
+            return "FleetPump"
         if "station_name" not in g:
             import time as _t
             if _name_cache["v"] and _t.time() - _name_cache["t"] < 300:

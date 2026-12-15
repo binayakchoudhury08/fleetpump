@@ -1,6 +1,6 @@
 # Fleet: every push to main (or "Send update to all pumps now" on the website) copies this code to each client
 # pump's own GitHub repository; each pump's Vercel then deploys it by itself.
-# Runs ONLY in the main repository — in the pumps' copies it does nothing.
+# Runs ONLY where FLEET_MASTER_URL is set (the FleetPump repository) — in the pumps' copies it does nothing.
 name: fleet-sync
 on:
   push:
@@ -9,7 +9,7 @@ on:
 concurrency: { group: fleet-sync, cancel-in-progress: false }
 jobs:
   sync:
-    if: github.repository == 'binayakchoudhury08/sai-fuel-mart'
+    if: vars.FLEET_MASTER_URL != ''          # only the FleetPump repository has this variable
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:

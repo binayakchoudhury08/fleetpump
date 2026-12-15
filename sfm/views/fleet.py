@@ -25,10 +25,12 @@ def _master_only():
 
 
 def _repo():
-    return os.environ.get("GITHUB_REPO") or "binayakchoudhury08/sai-fuel-mart"
+    return os.environ.get("GITHUB_REPO") or "binayakchoudhury08/fleetpump"
 
 
 def _sync_token(cur):
+    if os.environ.get("FLEET_SYNC_TOKEN"):
+        return os.environ["FLEET_SYNC_TOKEN"].strip()
     t = _get(cur, "fleet_sync_token")
     if not t:
         t = secrets.token_urlsafe(24)
@@ -51,6 +53,7 @@ def _form_pump(form):
         raise UserError("Valid until must be a date.")
     out["status"] = "suspended" if form.get("status") == "suspended" else "active"
     out["auto_update"] = form.get("auto_update") == "1"
+    out["existing"] = form.get("existing") == "1"
     out["features"] = {k: form.get(f"f_{k}") == "1" for k in FEATURES}
     return out
 
@@ -97,12 +100,12 @@ def new():
         claim_form_token(cur)
         key = new_key()
         cur.execute("""INSERT INTO fleet_pumps (licence_key, name, tagline, place, address, phone, gstin, owner_name,
-                       owner_phone, github_repo, auto_update, status, valid_until, features, message, notes, secret_key, setup_code)
-                       VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s) RETURNING id""",
+                       owner_phone, github_repo, auto_update, status, valid_until, features, message, notes, secret_key, setup_code, existing)
+                       VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s) RETURNING id""",
                     (key, p["name"], p["tagline"], p["place"], p["address"], p["phone"], p["gstin"], p["owner_name"],
                      p["owner_phone"], p["github_repo"], p["auto_update"], p["status"], p["valid_until"],
                      json.dumps(p["features"]), p["message"], p["notes"], secrets.token_hex(32),
-                     f"{secrets.randbelow(900000) + 100000}"))
+                     f"{secrets.randbelow(900000) + 100000}", p["existing"]))
         pid = cur.fetchone()["id"]
         audit(cur, "create", "fleet_pump", pid, f"Fleet: new pump “{p['name']}” (licence {key})")
     flash(f"“{p['name']}” generated. Follow the setup kit below to put it online.", "success")
@@ -128,10 +131,10 @@ def pump(pid):
             f = _form_pump(request.form)
             cur.execute("""UPDATE fleet_pumps SET name=%s, tagline=%s, place=%s, address=%s, phone=%s, gstin=%s,
                            owner_name=%s, owner_phone=%s, github_repo=%s, auto_update=%s, status=%s, valid_until=%s,
-                           features=%s, message=%s, notes=%s WHERE id=%s""",
+                           features=%s, message=%s, notes=%s, existing=%s WHERE id=%s""",
                         (f["name"], f["tagline"], f["place"], f["address"], f["phone"], f["gstin"], f["owner_name"],
                          f["owner_phone"], f["github_repo"], f["auto_update"], f["status"], f["valid_until"],
-                         json.dumps(f["features"]), f["message"], f["notes"], pid))
+                         json.dumps(f["features"]), f["message"], f["notes"], f["existing"], pid))
             audit(cur, "update", "fleet_pump", pid,
                   f"Fleet: “{f['name']}” saved — {f['status']}, valid until {f['valid_until'] or '—'}, "
                   f"updates {'auto' if f['auto_update'] else 'held'}, off: "
@@ -212,6 +215,21 @@ def push_now():
 
 
 def _kit(p, master):
+    if p.get("existing"):                                # already running (e.g. Sai Fuel Mart): only join the fleet
+        env = [("LICENCE_KEY", p["licence_key"], "this pump's licence"),
+               ("LICENCE_SERVER", master, "the FleetPump console — the pump checks its licence here")]
+        steps = [
+            {"title": "Repository", "lines": [
+                f"Write its GitHub repository here (e.g. binayakchoudhury08/sai-fuel-mart) and keep “Get every update” ticked.",
+                "If the repository belongs to someone else, they add you as collaborator (Write)."]},
+            {"title": "Its Vercel", "lines": [
+                "Vercel → the pump's project → Settings → Environment Variables → add the two below → Redeploy.",
+                "Nothing else changes: same database, same logins, same data."]},
+            {"title": "Check", "lines": [
+                "Open the pump's site → Settings → Licence → Check now. It shows Active.",
+                "This page shows “last seen” and its version."]},
+        ]
+        return {"env": env, "steps": steps}
     env = [
         ("DATABASE_URL", "(from the pump's Supabase — step 3)", "the pump's own database"),
         ("SECRET_KEY", p["secret_key"], "keeps logins safe — do not share"),
@@ -259,7 +277,7 @@ def targets():
     if not is_master():
         abort(404)
     with db.tx() as cur:
-        token = _get(cur, "fleet_sync_token")
+        token = os.environ.get("FLEET_SYNC_TOKEN", "").strip() or _get(cur, "fleet_sync_token")
         if not token or not secrets.compare_digest(request.headers.get("X-Fleet-Token", ""), token):
             abort(403)
         cur.execute("""SELECT github_repo FROM fleet_pumps WHERE github_repo <> '' AND auto_update AND status='active'

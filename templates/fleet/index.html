@@ -24,11 +24,11 @@
 {% else %}<tr><td colspan="8" class="empty">No pumps yet. Press <b>Generate a new pump</b>.</td></tr>{% endfor %}
 </tbody></table></div></section>
 
-<section class="section"><details class="add" style="border-top:0"><summary>⚙ Features of this site ({{ station_name }})</summary>
+{% if not fleet_console %}<section class="section"><details class="add" style="border-top:0"><summary>⚙ Features of this site ({{ station_name }})</summary>
 <form method="post" action="{{ url_for('fleet.self_features') }}" class="body">{{ hidden() }}
 <p class="hint" style="margin-top:0">Switch a feature off here to keep it only for client pumps. Client pumps are switched on/off on their own page.</p>
 {% for k, v in FEATURES.items() %}<label style="display:block;margin:4px 0"><input type="checkbox" name="f_{{ k }}" value="1" {{ 'checked' if mine.get(k, true) }}> {{ v[0] }}</label>{% endfor %}
-<button class="btn small" style="margin-top:8px">Save</button></form></details></section>
+<button class="btn small" style="margin-top:8px">Save</button></form></details></section>{% endif %}
 
 <section class="section"><details class="add" style="border-top:0"><summary>🔁 How updates reach the pumps (one-time GitHub setup)</summary><div class="body">
 <ol style="line-height:1.9;margin:0;padding-left:20px">

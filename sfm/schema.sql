@@ -755,6 +755,7 @@ CREATE TABLE IF NOT EXISTS pump.fleet_pumps (
     owner_name   TEXT NOT NULL DEFAULT '',
     owner_phone  TEXT NOT NULL DEFAULT '',
     github_repo  TEXT NOT NULL DEFAULT '',          -- owner/repo of the pump's own repository (gets every update)
+    existing     BOOLEAN NOT NULL DEFAULT FALSE,   -- already running before it joined the fleet (e.g. Sai Fuel Mart)
     auto_update  BOOLEAN NOT NULL DEFAULT TRUE,
     status       TEXT NOT NULL DEFAULT 'active',    -- active | suspended
     valid_until  DATE,
@@ -769,3 +770,5 @@ CREATE TABLE IF NOT EXISTS pump.fleet_pumps (
     last_stats   JSONB NOT NULL DEFAULT '{}'::jsonb,
     created_at   TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
+
+ALTER TABLE pump.fleet_pumps ADD COLUMN IF NOT EXISTS existing BOOLEAN NOT NULL DEFAULT FALSE;
